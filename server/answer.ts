@@ -42,7 +42,7 @@ QUESTION: ${query}
 ANSWER:`;
 }
 
-/** Strip separators/case so "06/06/2006" and "06 06 2006" compare equal. */
+/** Strip separators/case so "15/08/2005" and "06 06 2006" compare equal. */
 function squash(s: string): string {
   return (s || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 }

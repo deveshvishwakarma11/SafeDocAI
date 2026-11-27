@@ -1,8 +1,6 @@
 /**
  * Grounded query answering (server side).
  *  - buildGroundingPrompt: grounding prompt for the local Ollama model (TRD §7.2)
- *  - validateEvidence: LLM output is a candidate, not ground truth (PRD FR-06) —
- *    every evidence item must be verifiable against the stored raw_text.
  *  - answerQueryLocally: deterministic offline fallback grounded in real fields.
  */
 import { looksLikePersonName } from './text-utils';
@@ -102,31 +100,6 @@ Return ONLY a valid JSON object matching this schema:
 }`;
 }
 
-/** Loose JSON extraction: handles ```json fences and stray prose around the object. */
-export function parseJsonLoose(text: string): any {
-  if (!text) return {};
-  const stripped = text.replace(/```json/g, '').replace(/```/g, '').trim();
-  try {
-    return JSON.parse(stripped);
-  } catch {
-    const start = stripped.indexOf('{');
-    const end = stripped.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(stripped.slice(start, end + 1));
-      } catch {
-        return {};
-      }
-    }
-    return {};
-  }
-}
-
-/**
- * Evidence validation: every claimed snippet/value must exist verbatim
- * (case-insensitive) in the cited document's stored text or extracted fields.
- * Invalid items are dropped; if everything was invalid the answer is flagged.
- */
 /**
  * OCR quality heuristic: real prose carries stopwords; mangled OCR often does not.
  * Used only to add an honest caveat — never to fabricate or hide content.
@@ -589,44 +562,6 @@ function inventoryAnswer(query: string, documents: any[], lang: 'en' | 'hi' | 'h
       confidence: 1.0
     })),
     clarification_options: []
-  };
-}
-
-export function validateEvidence(result: GroundedResult, documents: any[]): GroundedResult {
-  if (!Array.isArray(result.evidence) || result.evidence.length === 0) {
-    return { ...result, evidence: result.evidence || [] };
-  }
-
-  const docById = new Map<number, any>();
-  for (const d of documents) docById.set(d.id, d);
-
-  const kept: EvidenceItem[] = [];
-  for (const ev of result.evidence) {
-    const doc = ev.document_id !== undefined ? docById.get(ev.document_id) : undefined;
-    if (!doc) continue;
-
-    const haystack = `${doc.raw_text || ''}`.toLowerCase();
-    const fieldHaystack = (doc.fields || [])
-      .map((f: any) => `${f.field_value} ${f.evidence_text}`)
-      .join(' ')
-      .toLowerCase();
-
-    const checks: string[] = [];
-    if (ev.snippet) checks.push(ev.snippet.toLowerCase());
-    if (ev.value) checks.push(ev.value.toLowerCase());
-
-    if (checks.length === 0) continue;
-    const verifiable = checks.every(
-      c => haystack.includes(c) || fieldHaystack.includes(c)
-    );
-    if (verifiable) kept.push(ev);
-  }
-
-  const allDropped = result.evidence.length > 0 && kept.length === 0;
-  return {
-    ...result,
-    evidence: kept,
-    is_insufficient_evidence: allDropped ? true : result.is_insufficient_evidence
   };
 }
 

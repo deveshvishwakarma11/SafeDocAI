@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Upload,
   FileText,
@@ -7,16 +7,12 @@ import {
   Eye,
   CheckCircle2,
   AlertCircle,
-  Clock,
   X,
-  Download,
   Plus,
   RefreshCw,
-  FolderArchive,
-  Layers,
-  Sparkles
+  RotateCcw
 } from 'lucide-react';
-import { StoredDocument, IngestionJob } from '../types';
+import { StoredDocument, IngestionStage } from '../types';
 import { DocumentProcessor } from '../utils/documentProcessor';
 import { db } from '../utils/storage';
 import { MascotRobot } from './MascotArt';
@@ -27,6 +23,39 @@ interface Props {
   onOpenViewer: (doc: StoredDocument) => void;
 }
 
+type UploadStatus = 'active' | 'success' | 'duplicate' | 'failed' | 'cancelled';
+
+interface UploadEntry {
+  id: string;
+  file_name: string;
+  file_size: number;
+  status: UploadStatus;
+  stage: IngestionStage;
+  step: number;
+  progress: number;
+  detail?: string;
+  error?: string;
+  job_id?: string;
+  document?: StoredDocument;
+}
+
+const STEPS = ['Queued', 'Uploading', 'Reading text (OCR)', 'Understanding', 'Indexing', 'Done'];
+
+function statusText(entry: UploadEntry): string {
+  switch (entry.status) {
+    case 'success':
+      return 'Indexed';
+    case 'duplicate':
+      return 'Already in your library';
+    case 'cancelled':
+      return 'Cancelled — nothing was stored';
+    case 'failed':
+      return entry.error || 'Ingestion failed';
+    default:
+      return entry.detail ? `${STEPS[entry.step]} · ${entry.detail}` : `${STEPS[entry.step]}…`;
+  }
+}
+
 export const DocumentsView: React.FC<Props> = ({
   documents,
   onRefreshDocs,
@@ -34,10 +63,12 @@ export const DocumentsView: React.FC<Props> = ({
 }) => {
   const [searchFilter, setSearchFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [activeJob, setActiveJob] = useState<IngestionJob | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
-  const isCancelledRef = useRef<boolean>(false);
+  const [uploads, setUploads] = useState<UploadEntry[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+
+  const controllers = useRef(new Map<string, AbortController>());
+  const filesById = useRef(new Map<string, File>());
+  const refreshedIds = useRef(new Set<string>());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const filteredDocs = documents.filter(doc => {
@@ -49,58 +80,121 @@ export const DocumentsView: React.FC<Props> = ({
 
   const categories = Array.from(new Set(documents.map(d => d.category)));
 
-  const handleFileUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const file = files[0];
-    setUploadError(null);
-    setUploadSuccess(null);
-    isCancelledRef.current = false;
+  const patch = useCallback(
+    (id: string, changes: Partial<UploadEntry> | ((prev: UploadEntry) => Partial<UploadEntry>)) => {
+      setUploads(prev =>
+        prev.map(entry =>
+          entry.id !== id ? entry : { ...entry, ...(typeof changes === 'function' ? changes(entry) : changes) }
+        )
+      );
+    },
+    []
+  );
 
-    const newJob: IngestionJob = {
-      job_id: `job_${Date.now()}`,
-      file_name: file.name,
-      file_size: file.size,
-      stage: 'uploading',
-      progress: 5
-    };
-    setActiveJob(newJob);
+  const startUpload = useCallback(
+    async (id: string, file: File) => {
+      const controller = new AbortController();
+      controllers.current.set(id, controller);
 
-    try {
-      const res = await DocumentProcessor.processDocument(file, {
-        onProgress: (stage, progress) => {
-          setActiveJob(prev => prev ? { ...prev, stage: stage as any, progress } : null);
-        },
-        isCancelled: () => isCancelledRef.current
+      const result = await DocumentProcessor.processDocument(file, {
+        signal: controller.signal,
+        onProgress: update =>
+          patch(id, prev => ({
+            stage: update.stage,
+            step: Math.max(prev.step, DocumentProcessor.stepForStage(update.stage)),
+            progress: Math.max(prev.progress, update.progress),
+            detail: update.detail ?? prev.detail,
+            job_id: update.job_id ?? prev.job_id
+          }))
       });
 
-      if (res.status === 'cancelled') {
-        setActiveJob(null);
-        setUploadError('Document upload was cancelled. Staging files cleared.');
-      } else if (res.status === 'duplicate') {
-        setActiveJob(null);
-        setUploadError(res.error || 'Exact duplicate detected.');
-        if (res.document) {
-          onOpenViewer(res.document);
-        }
-      } else if (res.status === 'failed') {
-        setActiveJob(null);
-        setUploadError(res.error || 'Ingestion failed during processing.');
-      } else if (res.status === 'success' && res.document) {
-        setActiveJob(null);
-        setUploadSuccess(`Successfully indexed "${res.document.file_name}" with ${res.document.fields.length} verified fields.`);
-        onRefreshDocs();
-      }
-    } catch (err: any) {
-      setActiveJob(null);
-      setUploadError(err.message || 'Error occurred during ingestion.');
-    }
-  };
+      controllers.current.delete(id);
 
-  const handleCancelJob = () => {
-    isCancelledRef.current = true;
-    setActiveJob(null);
-    setUploadError('Ingestion cancelled by user.');
-  };
+      if (result.status === 'success') {
+        patch(id, {
+          status: 'success',
+          stage: 'completed',
+          step: STEPS.length - 1,
+          progress: 100,
+          detail: 'Indexed',
+          document: result.document
+        });
+        if (!refreshedIds.current.has(id)) {
+          refreshedIds.current.add(id);
+          void onRefreshDocs();
+        }
+      } else if (result.status === 'duplicate') {
+        patch(id, { status: 'duplicate', detail: 'Already in your library', document: result.document });
+      } else if (result.status === 'cancelled') {
+        patch(id, { status: 'cancelled', detail: undefined });
+      } else {
+        patch(id, { status: 'failed', error: result.error || 'Ingestion failed.' });
+      }
+    },
+    [onRefreshDocs, patch]
+  );
+
+  const handleFiles = useCallback(
+    (files: FileList | File[] | null) => {
+      if (!files) return;
+      const list = Array.from(files);
+      if (list.length === 0) return;
+
+      for (const file of list) {
+        const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        filesById.current.set(id, file);
+        refreshedIds.current.delete(id);
+        setUploads(prev => [
+          ...prev,
+          {
+            id,
+            file_name: file.name,
+            file_size: file.size,
+            status: 'active',
+            stage: 'queued',
+            step: 0,
+            progress: 0,
+            detail: 'Queued'
+          }
+        ]);
+        void startUpload(id, file);
+      }
+    },
+    [startUpload]
+  );
+
+  const cancelEntry = useCallback((entry: UploadEntry) => {
+    controllers.current.get(entry.id)?.abort();
+    if (entry.job_id) void db.cancelJob(entry.job_id).catch(() => {});
+  }, []);
+
+  const retryEntry = useCallback(
+    (entry: UploadEntry) => {
+      const file = filesById.current.get(entry.id);
+      if (!file) return;
+      patch(entry.id, {
+        status: 'active',
+        stage: 'queued',
+        step: 0,
+        progress: 0,
+        detail: 'Queued',
+        error: undefined,
+        document: undefined
+      });
+      void startUpload(entry.id, file);
+    },
+    [patch, startUpload]
+  );
+
+  const clearFinished = () => setUploads(prev => prev.filter(entry => entry.status === 'active'));
+
+  useEffect(
+    () => () => {
+      for (const controller of controllers.current.values()) controller.abort();
+      controllers.current.clear();
+    },
+    []
+  );
 
   const handleDeleteDocument = async (id: number) => {
     const res = await db.removeDocument(id);
@@ -109,15 +203,46 @@ export const DocumentsView: React.FC<Props> = ({
     }
   };
 
+  const countOf = (status: UploadStatus) => uploads.filter(entry => entry.status === status).length;
+  const activeCount = countOf('active');
+  const finishedCount = uploads.length - activeCount;
+  const summaryParts: string[] = [];
+  if (countOf('success')) summaryParts.push(`${countOf('success')} indexed`);
+  if (countOf('duplicate')) summaryParts.push(`${countOf('duplicate')} duplicate`);
+  if (countOf('failed')) summaryParts.push(`${countOf('failed')} failed`);
+  if (countOf('cancelled')) summaryParts.push(`${countOf('cancelled')} cancelled`);
+  const summary = finishedCount > 0 && activeCount === 0 ? summaryParts.join(', ') : null;
+
   return (
     <div className="space-y-6 select-none">
       {/* Upload Dropzone */}
-      <div className="bg-white rounded-3xl border-2 border-dashed border-[#D9CCFF] p-8 text-center hover:border-[#7541DA] transition-all relative overflow-hidden group">
+      <div
+        onDragOver={e => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={e => {
+          e.preventDefault();
+          setDragActive(false);
+        }}
+        onDrop={e => {
+          e.preventDefault();
+          setDragActive(false);
+          handleFiles(e.dataTransfer.files);
+        }}
+        className={`rounded-3xl border-2 border-dashed p-8 text-center transition-all relative overflow-hidden group ${
+          dragActive ? 'border-[#7541DA] bg-[#F5EFFF]' : 'border-[#D9CCFF] bg-white hover:border-[#7541DA]'
+        }`}
+      >
         <input
           ref={fileInputRef}
           type="file"
+          multiple
           accept=".pdf,.jpg,.jpeg,.png"
-          onChange={e => handleFileUpload(e.target.files)}
+          onChange={e => {
+            handleFiles(e.target.files);
+            e.target.value = '';
+          }}
           className="hidden"
         />
 
@@ -127,11 +252,11 @@ export const DocumentsView: React.FC<Props> = ({
           </div>
 
           <h3 className="font-black text-lg text-[#281238]">
-            Drag & Drop your documents here or click to browse
+            {dragActive ? 'Drop to add to your library' : 'Drag & Drop your documents here or click to browse'}
           </h3>
 
           <p className="text-xs text-[#2A1E39]/60">
-            Supported formats: <strong className="text-[#7541DA]">PDF, JPG, JPEG, PNG</strong> (Max 50 MB)
+            Supported formats: <strong className="text-[#7541DA]">PDF, JPG, JPEG, PNG</strong> (Max 50 MB each) · multiple files supported
           </p>
 
           <div className="flex items-center justify-center gap-3 pt-2">
@@ -140,64 +265,137 @@ export const DocumentsView: React.FC<Props> = ({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-[#7541DA] text-white hover:bg-[#8B42E8] shadow-sm shadow-[#7541DA]/20 transition-all cursor-pointer"
             >
               <Plus size={15} />
-              <span>Select File</span>
+              <span>Select Files</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Active Ingestion Progress Card */}
-      {activeJob && (
-        <div className="p-4 bg-white rounded-2xl border border-[#7541DA] shadow-md space-y-2 animate-in fade-in duration-200">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <RefreshCw size={16} className="text-[#7541DA] animate-spin" />
-              <div>
-                <p className="text-xs font-bold text-[#281238]">
-                  {activeJob.stage}: <span className="font-normal">{activeJob.file_name}</span>
-                </p>
-                <p className="text-[10px] text-[#2A1E39]/60">
-                  Managed store ingestion · Evidence grounding check
-                </p>
+      {/* Ingestion queue: one row per file, one shared poller */}
+      <div aria-live="polite" aria-atomic="false" className="space-y-3">
+        {uploads.map(entry => {
+          const terminal = entry.status !== 'active';
+          return (
+            <div
+              key={entry.id}
+              className={`p-4 rounded-2xl border shadow-xs space-y-2.5 bg-white ${
+                terminal && entry.status === 'failed' ? 'border-red-200' : 'border-[#D9CCFF]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {entry.status === 'active' ? (
+                    <RefreshCw size={16} className="text-[#7541DA] animate-spin shrink-0" />
+                  ) : entry.status === 'success' ? (
+                    <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+                  ) : entry.status === 'duplicate' ? (
+                    <CheckCircle2 size={16} className="text-[#7541DA] shrink-0" />
+                  ) : (
+                    <AlertCircle size={16} className="text-red-600 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#281238] truncate">{entry.file_name}</p>
+                    <p
+                      className={`text-[10px] truncate ${
+                        entry.status === 'failed' ? 'text-red-700' : 'text-[#2A1E39]/60'
+                      }`}
+                    >
+                      {statusText(entry)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {entry.status === 'active' && (
+                    <button
+                      onClick={() => cancelEntry(entry)}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {entry.status === 'failed' && filesById.current.has(entry.id) && (
+                    <button
+                      onClick={() => retryEntry(entry)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#F5EFFF] text-[#7541DA] border border-[#D9CCFF] hover:bg-[#EDE3FF]"
+                    >
+                      <RotateCcw size={12} /> Retry
+                    </button>
+                  )}
+                  {(entry.status === 'success' || entry.status === 'duplicate') && entry.document && (
+                    <button
+                      onClick={() => onOpenViewer(entry.document!)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-[#F5EFFF] text-[#7541DA] border border-[#D9CCFF] hover:bg-[#EDE3FF]"
+                    >
+                      <Eye size={12} /> View
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <ol className="grid grid-cols-6 gap-1" aria-label={`Ingestion stages for ${entry.file_name}`}>
+                {STEPS.map((label, index) => {
+                  const done = entry.status === 'success' || entry.step > index;
+                  const current = entry.status === 'active' && entry.step === index;
+                  return (
+                    <li key={label} className="flex flex-col items-center gap-1 text-center">
+                      <span
+                        aria-hidden
+                        className={`h-1.5 w-full max-w-6 rounded-full ${
+                          done ? 'bg-emerald-400' : current ? 'bg-[#7541DA] animate-pulse' : 'bg-[#E6DEFF]'
+                        }`}
+                      />
+                      <span
+                        className={`text-[9px] leading-tight ${
+                          current
+                            ? 'text-[#7541DA] font-bold'
+                            : done
+                              ? 'text-emerald-700'
+                              : 'text-[#2A1E39]/40'
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              <div
+                className="w-full bg-[#F5EFFF] h-2 rounded-full overflow-hidden"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={entry.progress}
+                aria-label={`${entry.file_name} progress`}
+              >
+                <div
+                  className={`h-full transition-all duration-200 ${
+                    entry.status === 'failed'
+                      ? 'bg-red-400'
+                      : 'bg-gradient-to-r from-[#7541DA] to-[#8B42E8]'
+                  }`}
+                  style={{ width: `${Math.max(2, entry.progress)}%` }}
+                />
               </div>
             </div>
-            <button
-              onClick={handleCancelJob}
-              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
-            >
-              Cancel
-            </button>
-          </div>
+          );
+        })}
+      </div>
 
-          <div className="w-full bg-[#F5EFFF] h-2.5 rounded-full overflow-hidden">
-            <div
-              className="bg-gradient-to-r from-[#7541DA] to-[#8B42E8] h-full transition-all duration-200"
-              style={{ width: `${activeJob.progress}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Alerts */}
-      {uploadError && (
-        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <AlertCircle size={16} className="text-amber-600 shrink-0" />
-            <span>{uploadError}</span>
-          </div>
-          <button onClick={() => setUploadError(null)} className="text-amber-600 hover:text-amber-900">
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
-      {uploadSuccess && (
+      {/* Batch summary */}
+      {summary && (
         <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
-            <span>{uploadSuccess}</span>
+            <span>{summary}</span>
           </div>
-          <button onClick={() => setUploadSuccess(null)} className="text-emerald-600 hover:text-emerald-900">
+          <button
+            onClick={clearFinished}
+            className="text-emerald-700 hover:text-emerald-900 p-1"
+            title="Dismiss finished uploads"
+            aria-label="Dismiss finished uploads"
+          >
             <X size={14} />
           </button>
         </div>

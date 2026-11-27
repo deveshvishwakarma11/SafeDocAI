@@ -1,16 +1,12 @@
 import React from 'react';
 import {
-  ShieldCheck,
-  Search,
-  FileCheck2,
   Lock,
   Sparkles,
   ArrowRight,
   CheckCircle2,
-  HelpCircle,
-  FolderLock
+  HelpCircle
 } from 'lucide-react';
-import { MascotHeroScene, MascotRobot } from './MascotArt';
+import { MascotHeroScene } from './MascotArt';
 
 interface Props {
   onGetStarted: () => void;
@@ -51,7 +47,7 @@ export const LandingHero: React.FC<Props> = ({
           {/* Subtitle */}
           <p className="text-base sm:text-lg text-[#F5EFFF]/90 leading-relaxed max-w-xl font-normal">
             Upload, search, and chat with your documents in everyday language (English, Hindi, and Hinglish).
-            <strong className="text-white font-semibold"> 100% private, processed on your device.</strong>
+            <strong className="text-white font-semibold"> Processed on your device.</strong>
           </p>
 
           {/* Action Buttons */}
@@ -77,7 +73,7 @@ export const LandingHero: React.FC<Props> = ({
               className="inline-flex items-center gap-1.5 px-4 py-3.5 rounded-2xl text-xs font-semibold text-[#D9CCFF] hover:text-white transition-colors"
             >
               <Lock size={13} className="text-emerald-400" />
-              <span>Offline Verified</span>
+              <span>Offline-first</span>
             </button>
           </div>
 
@@ -97,7 +93,7 @@ export const LandingHero: React.FC<Props> = ({
             </div>
             <div className="flex items-center gap-2 text-white/90">
               <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
-              <span>Zero Hallucination</span>
+              <span>Evidence-first answers</span>
             </div>
           </div>
         </div>

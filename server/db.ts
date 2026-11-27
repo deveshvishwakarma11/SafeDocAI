@@ -44,6 +44,10 @@ export interface DocumentRow {
 export function openDatabase(dbPath: string): DatabaseSync {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
+  // WAL keeps readers (health, list, ask) responsive while ingestion writes.
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  db.exec('PRAGMA busy_timeout = 5000;');
   db.exec('PRAGMA foreign_keys = ON;');
   migrate(db);
   return db;
@@ -239,15 +243,6 @@ export function setDocumentChunks(db: DatabaseSync, docId: number, fileName: str
   }
 }
 
-export function replaceDocumentText(db: DatabaseSync, docId: number, rawText: string, category: string): void {
-  db.prepare('UPDATE documents SET raw_text = ?, category = ?, processed_at = ? WHERE id = ?').run(
-    rawText,
-    category,
-    new Date().toISOString(),
-    docId
-  );
-}
-
 function loadFields(db: DatabaseSync, docId: number): ExtractedField[] {
   const rows = db
     .prepare('SELECT * FROM metadata_fields WHERE document_id = ? ORDER BY id')
@@ -281,6 +276,37 @@ function loadChunks(db: DatabaseSync, docId: number): DocumentChunk[] {
     text: r.text,
     token_count: r.token_count
   }));
+}
+
+/**
+ * One transaction for the whole result of an ingestion: a crash or a failed
+ * insert can never leave a document with new chunks but old fields (or vice versa).
+ */
+export interface ApplyDocumentResultInput {
+  raw_text: string;
+  category: string;
+  page_count: number;
+  fields: ExtractedField[];
+  chunks: Omit<DocumentChunk, 'document_id' | 'file_name'>[];
+  fileName: string;
+}
+
+export function applyDocumentResult(db: DatabaseSync, id: number, input: ApplyDocumentResultInput): void {
+  db.exec('BEGIN');
+  try {
+    finalizeDocument(db, id, {
+      raw_text: input.raw_text,
+      category: input.category,
+      page_count: input.page_count,
+      status: 'success'
+    });
+    setDocumentFields(db, id, input.fields);
+    setDocumentChunks(db, id, input.fileName, input.chunks);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function rowToDocument(db: DatabaseSync, row: DocumentRow, withContent = true): StoredDocument {
@@ -337,6 +363,13 @@ export function purgeFailedByHash(db: DatabaseSync, hash: string): number {
   return Number(result.changes || 0);
 }
 
+/** Failed attempts of the same bytes (their managed files are removed on retry). */
+export function listFailedByHash(db: DatabaseSync, hash: string): DeleteResultRow[] {
+  return db
+    .prepare("SELECT id, file_path, artifact_stem FROM documents WHERE content_hash = ? AND status = 'failed'")
+    .all(hash) as unknown as DeleteResultRow[];
+}
+
 /**
  * Version replacement (AppFlow M-4 / my review S-2): when a NEW version of the
  * same file name is indexed successfully, older success rows with the same name
@@ -358,6 +391,47 @@ export interface DeleteResultRow {
   id: number;
   file_path: string;
   artifact_stem: string;
+}
+
+export interface DeleteDocumentRow extends DeleteResultRow {
+  file_name: string;
+  content_hash: string;
+}
+
+/** Row needed to coordinate deletion (file name + managed paths). */
+export function getDeleteRow(db: DatabaseSync, id: number): DeleteDocumentRow | undefined {
+  return db
+    .prepare('SELECT id, file_path, artifact_stem, file_name, content_hash FROM documents WHERE id = ?')
+    .get(id) as DeleteDocumentRow | undefined;
+}
+
+export interface OriginalCandidateRow {
+  id: number;
+  file_path: string;
+  status: string;
+}
+
+/** Rows whose managed original is expected to exist (version policy retains superseded). */
+export function listOriginalCandidates(db: DatabaseSync): OriginalCandidateRow[] {
+  return db
+    .prepare("SELECT id, file_path, status FROM documents WHERE status IN ('success', 'superseded') ORDER BY id")
+    .all() as unknown as OriginalCandidateRow[];
+}
+
+/** Schema-free integrity marker: raw_text, fields and chunks are untouched. */
+export function markOriginalMissing(db: DatabaseSync, id: number, message: string): number {
+  const result = db
+    .prepare(
+      `UPDATE documents
+          SET status = 'failed', error_message = ?
+        WHERE id = ? AND status IN ('success', 'superseded')`
+    )
+    .run(message, id);
+  return Number(result.changes || 0);
+}
+
+export function documentExists(db: DatabaseSync, id: number): boolean {
+  return Boolean(db.prepare('SELECT 1 AS present FROM documents WHERE id = ?').get(id));
 }
 
 export function deleteDocument(db: DatabaseSync, id: number): DeleteResultRow | undefined {

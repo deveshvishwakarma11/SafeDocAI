@@ -60,9 +60,9 @@ test('a GSTIN is never stored as a tax amount', () => {
 });
 
 test('normalizeOcrText strips invisible junk but keeps wording verbatim', () => {
-  const raw = 'Name :\u00a0SAMPLE\u200b VISHWAKARMA  \r\n\r\n\r\n\r\nRoll No: 067\u00ad\n\nAge:\t22';
+  const raw = 'Name :\u00a0RAHUL\u200b SHARMA  \r\n\r\n\r\n\r\nRoll No: 067\u00ad\n\nAge:\t22';
   const clean = normalizeOcrText(raw);
-  assert.equal(clean, 'Name : SAMPLE APPLICANT\n\n\nRoll No: 067\n\nAge:\t22');
+  assert.equal(clean, 'Name : RAHUL SHARMA\n\n\nRoll No: 067\n\nAge:\t22');
   assert.equal(normalizeOcrText('plain text'), 'plain text');
   assert.equal(normalizeOcrText(''), '');
 });

@@ -1,5 +1,8 @@
-import { DocumentChunk, StoredDocument, SourceEvidence } from '../types';
+import { DocumentChunk, StoredDocument } from '../types';
 
+/**
+ * Bag-of-words cosine similarity, offline fallback only. Not embeddings.
+ */
 export class LocalVectorEngine {
   private static instance: LocalVectorEngine;
 
@@ -13,56 +16,7 @@ export class LocalVectorEngine {
   }
 
   /**
-   * Split raw text into nominal 500-char chunks with 50-char overlap as specified in TRD Section 6.3
-   */
-  public chunkText(docId: number, fileName: string, text: string): DocumentChunk[] {
-    const chunkSize = 500;
-    const overlap = 50;
-    const chunks: DocumentChunk[] = [];
-
-    // Clean and normalize text
-    const cleanText = text.replace(/\r\n/g, '\n').trim();
-    if (!cleanText) return [];
-
-    let start = 0;
-    let chunkIndex = 0;
-
-    while (start < cleanText.length) {
-      let end = Math.min(start + chunkSize, cleanText.length);
-      // Try not to cut words in half if possible
-      if (end < cleanText.length) {
-        const nextSpace = cleanText.lastIndexOf(' ', end);
-        if (nextSpace > start + 300) {
-          end = nextSpace;
-        }
-      }
-
-      const chunkSlice = cleanText.substring(start, end).trim();
-      if (chunkSlice.length > 20) {
-        // Approximate page number (each 1200 characters ~ 1 page)
-        const pageNumber = Math.max(1, Math.floor(start / 1200) + 1);
-
-        chunks.push({
-          chunk_id: `doc_${docId}_chunk_${chunkIndex}`,
-          document_id: docId,
-          file_name: fileName,
-          page_number: pageNumber,
-          chunk_index: chunkIndex,
-          text: chunkSlice,
-          token_count: Math.ceil(chunkSlice.length / 4)
-        });
-        chunkIndex++;
-      }
-
-      if (end >= cleanText.length) break;
-      start = end - overlap;
-    }
-
-    return chunks;
-  }
-
-  /**
-   * Vector representation and Cosine Similarity calculation across stored chunks
+   * Bag-of-words token-vector representation (not embeddings) and cosine similarity across stored chunks
    */
   public searchChunks(
     docs: StoredDocument[],

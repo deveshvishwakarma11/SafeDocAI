@@ -79,28 +79,6 @@ export function linesFromBlocks(blocks: any[] | null | undefined): OcrLine[] {
   return lines;
 }
 
-function median(values: number[]): number {
-  const s = [...values].sort((a, b) => a - b);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-
-/** Median height of confident, real words (ignores logos and stray glyphs). */
-export function medianWordHeight(lines: OcrLine[]): number | null {
-  const strong: number[] = [];
-  const any: number[] = [];
-  for (const line of lines) {
-    for (const w of line.words) {
-      const h = w.bbox.y1 - w.bbox.y0;
-      if (h <= 0) continue;
-      if (w.confidence >= 50 && w.text.length >= 3) any.push(h);
-      if (w.confidence >= 60 && w.text.length >= 4 && /^\p{L}+$/u.test(w.text)) strong.push(h);
-    }
-  }
-  const pool = strong.length >= 5 ? strong : any;
-  return pool.length >= 5 ? median(pool) : null;
-}
-
 /** How much trustworthy text a pass produced (used to pick the better pass). */
 export function passScore(lines: OcrLine[]): number {
   let n = 0;

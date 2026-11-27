@@ -10,8 +10,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  X,
-  Menu
+  X
 } from 'lucide-react';
 import { MascotRobot } from './MascotArt';
 
@@ -164,11 +163,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
                 <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  100% Local
+                  Local-only
                 </span>
               </div>
               <p className="text-[11px] text-[#2A1E39]/70 leading-relaxed">
-                SQLite + Vector Embeddings offline. Zero cloud document transfer.
+                SQLite + local text index offline. No cloud service in the app path.
               </p>
               <div className="mt-2 flex items-center gap-1 text-[11px] font-bold text-[#7541DA] group-hover:underline">
                 <span>View Diagnostics</span>

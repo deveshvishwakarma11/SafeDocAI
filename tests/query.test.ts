@@ -115,7 +115,7 @@ const docIdCard = {
   id: 4,
   file_name: 'ID Card.pdf',
   category: 'Identity Document',
-  raw_text: 'Student ID: KIPM/761/CSE/067\nName : SAMPLE APPLICANT\nBlood Group: A+ 008 : 06-06-2006',
+  raw_text: 'Student ID: DEMO/101/CSE/042\nName : RAHUL SHARMA\nBlood Group: A+ 008 : 15-08-2005',
   fields: [
     {
       field_name: 'blood_group',
@@ -127,15 +127,15 @@ const docIdCard = {
     {
       field_name: 'date_of_birth',
       display_label: 'Date of Birth',
-      field_value: '06-06-2006',
-      evidence_text: 'Blood Group: A+ 008 : 06-06-2006',
+      field_value: '15-08-2005',
+      evidence_text: 'Blood Group: A+ 008 : 15-08-2005',
       confidence: 0.92
     },
     {
       field_name: 'candidate_name',
       display_label: 'Candidate Name',
-      field_value: 'SAMPLE APPLICANT',
-      evidence_text: 'Name : SAMPLE APPLICANT',
+      field_value: 'RAHUL SHARMA',
+      evidence_text: 'Name : RAHUL SHARMA',
       confidence: 0.94
     }
   ]
@@ -161,7 +161,7 @@ test('blood group and date of birth questions return the real values', () => {
 
   const dob = answerQueryLocally('date of birth of the candidate', [docIdCard]);
   assert.equal(dob.intent, 'exact_lookup_date_of_birth');
-  assert.ok(dob.answer!.includes('06-06-2006'));
+  assert.ok(dob.answer!.includes('15-08-2005'));
 });
 
 test('stored-transcription fallback answers a field the old extractor missed', () => {
@@ -169,7 +169,7 @@ test('stored-transcription fallback answers a field the old extractor missed', (
   // the answer must quote the real line, not dump unrelated fields.
   const r = answerQueryLocally('what is my student id', [docIdCard]);
   assert.equal(r.intent, 'raw_line_lookup_student_id');
-  assert.ok(r.answer!.includes('KIPM/761/CSE/067'));
+  assert.ok(r.answer!.includes('DEMO/101/CSE/042'));
 });
 
 test('an extracted field wins over the transcription fallback', () => {
@@ -180,8 +180,8 @@ test('an extracted field wins over the transcription fallback', () => {
       {
         field_name: 'student_id',
         display_label: 'Student ID',
-        field_value: 'KIPM/761/CSE/067',
-        evidence_text: 'Student ID: KIPM/761/CSE/067',
+        field_value: 'DEMO/101/CSE/042',
+        evidence_text: 'Student ID: DEMO/101/CSE/042',
         confidence: 0.98
       }
     ]
@@ -193,14 +193,14 @@ test('an extracted field wins over the transcription fallback', () => {
 test('an unanswerable question is honest, not a field dump', () => {
   const r = answerQueryLocally('what is his favourite colour', [docIdCard]);
   assert.equal(r.is_insufficient_evidence, true);
-  assert.ok(!r.answer!.includes('SAMPLE'), 'must not leak the field dump');
+  assert.ok(!r.answer!.includes('RAHUL'), 'must not leak the field dump');
 });
 
 test('explicit "show all details" still returns the full field summary', () => {
   const r = answerQueryLocally('show all details', [docIdCard]);
   assert.equal(r.is_insufficient_evidence, false);
   assert.ok(r.answer!.includes('Blood Group'));
-  assert.ok(r.answer!.includes('SAMPLE APPLICANT'));
+  assert.ok(r.answer!.includes('RAHUL SHARMA'));
 });
 
 /**
@@ -212,13 +212,13 @@ const docTicket = {
   file_name: 'Train Ticket.pdf',
   category: 'Travel Ticket',
   raw_text:
-    'Electronic Reservation Slip (ERS). PNR 4567891234 Train No. 12345 Coach B4 Seat 36. Passenger Name: SAMPLE APPLICANT. Departure 14:20 from Kanpur Central. Booking Amount Rs 845. IR recovers only 57% of cost.',
+    'Electronic Reservation Slip (ERS). PNR 4567891234 Train No. 12345 Coach B4 Seat 36. Passenger Name: RAHUL SHARMA. Departure 14:20 from Kanpur Central. Booking Amount Rs 845. IR recovers only 57% of cost.',
   fields: [
     {
       field_name: 'candidate_name',
       display_label: 'Candidate Name',
-      field_value: 'SAMPLE APPLICANT',
-      evidence_text: 'Passenger Name: SAMPLE APPLICANT',
+      field_value: 'RAHUL SHARMA',
+      evidence_text: 'Passenger Name: RAHUL SHARMA',
       confidence: 0.95
     }
   ]
@@ -245,7 +245,7 @@ test('scoped chat reports a missing field for THAT document, not another file', 
 test('"principal name" is not answered with the student name', () => {
   const r = answerQueryLocally('what is the principal name', [docIdCard], docIdCard.id);
   assert.equal(r.is_insufficient_evidence, true);
-  assert.ok(!r.answer!.includes('SAMPLE'), 'must not quote the unrelated name line');
+  assert.ok(!r.answer!.includes('RAHUL'), 'must not quote the unrelated name line');
 });
 
 test('"what is my percentage" on a doc without marks is not a field dump', () => {
@@ -288,13 +288,13 @@ test('"what is the receipt number" is a field question, not a document-type quiz
 const docIdCardFull = {
   ...docIdCard,
   raw_text:
-    'KIPM COLLEGE OF ENGINEERING & TECHNOLOGY\nStudent ID: KIPM/761/CSE/067\nName : SAMPLE APPLICANT\nBlood Group: A+ 008 : 06-06-2006\nSession: 2024-2028'
+    'SAMPLE INSTITUTE OF ENGINEERING SAMPLE INSTITUTE OF ENGINEERING & TECHNOLOGY TECHNOLOGY\nStudent ID: DEMO/101/CSE/042\nName : RAHUL SHARMA\nBlood Group: A+ 008 : 15-08-2005\nSession: 2024-2028'
 };
 
 test('a labelled field that DO exist is answered from the scoped file', () => {
   const r = answerQueryLocally('what is the college name', [docIdCardFull], docIdCardFull.id);
   assert.equal(r.is_insufficient_evidence, false);
-  assert.ok(r.answer!.includes('KIPM COLLEGE OF ENGINEERING'));
+  assert.ok(r.answer!.includes('SAMPLE INSTITUTE OF ENGINEERING'));
 });
 
 test('scope does not hide the library: inventory still lists every document', () => {
@@ -327,10 +327,10 @@ const docIdCardNoSchool = {
   file_name: 'ID Card.pdf',
   category: 'Identity Document',
   raw_text:
-    'PLOT No. BL 1 & 2, SECTOR-9, GIDA, GORAKHPUR-273 209\nStudent ID: KIPM/761/CSE/067 Session: 2024-2028\n| § Name : SAMPLE APPLICANT gery “जा\nFather\'s Name : Mr. Ashok Vishwakarma bs 2\nCourse/Branch : B.Tech | CSE is Si\nRoll No : 0000000000000 [| yn\nBlood Group: A+ 008 : 06-06-2006 he. RE',
+    'PLOT No. BL 1 & 2, SECTOR-9, GIDA, DEMOPUR-273 209\nStudent ID: DEMO/101/CSE/042 Session: 2024-2028\n| § Name : RAHUL SHARMA gery “जा\nFather\'s Name : Mr. Suresh Sharma bs 2\nCourse/Branch : B.Tech | CSE is Si\nRoll No : 2211001234567 [| yn\nBlood Group: A+ 008 : 15-08-2005 he. RE',
   fields: [
-    { field_name: 'candidate_name', display_label: 'Candidate Name', field_value: 'SAMPLE APPLICANT', evidence_text: 'Name : SAMPLE APPLICANT', confidence: 0.98 },
-    { field_name: 'student_id', display_label: 'Student ID', field_value: 'KIPM/761/CSE/067', evidence_text: 'Student ID: KIPM/761/CSE/067', confidence: 0.97 },
+    { field_name: 'candidate_name', display_label: 'Candidate Name', field_value: 'RAHUL SHARMA', evidence_text: 'Name : RAHUL SHARMA', confidence: 0.98 },
+    { field_name: 'student_id', display_label: 'Student ID', field_value: 'DEMO/101/CSE/042', evidence_text: 'Student ID: DEMO/101/CSE/042', confidence: 0.97 },
     { field_name: 'session', display_label: 'Session / Validity', field_value: '2024-2028', evidence_text: 'Session: 2024-2028', confidence: 0.95 }
   ]
 };
@@ -350,7 +350,7 @@ test('"what is written in this document" summarises instead of "not recorded"', 
       /document_details|raw_ocr_summary/.test(String(r.intent)),
       `expected a summary for "${q}", got intent=${r.intent}`
     );
-    assert.ok(r.answer!.includes('SAMPLE APPLICANT'), `summary lost fields for: ${q}`);
+    assert.ok(r.answer!.includes('RAHUL SHARMA'), `summary lost fields for: ${q}`);
   }
 });
 
@@ -372,5 +372,5 @@ test('a missing field never quotes an unrelated line as the answer', () => {
   const r = answerQueryLocally('college name kya hai', [docIdCardNoSchool], docIdCardNoSchool.id);
   assert.equal(r.is_insufficient_evidence, true);
   assert.ok(!/Closest transcribed line|Sabse kareeb/.test(r.answer!), 'quoted a random line for a missing field');
-  assert.ok(!r.answer!.includes('SAMPLE APPLICANT'), 'student name presented as college answer');
+  assert.ok(!r.answer!.includes('RAHUL SHARMA'), 'student name presented as college answer');
 });

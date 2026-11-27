@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 
 /** PRD M2: 50 MB per file cap — single source of truth (docs: shared owned fix). */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -19,6 +20,8 @@ export interface StoreDirs {
   documentsDir: string;
   outputDir: string;
   understoodDir: string;
+  tmpDir: string;
+  trashDir: string;
 }
 
 export function getStoreDirs(dataRoot: string): StoreDirs {
@@ -26,7 +29,9 @@ export function getStoreDirs(dataRoot: string): StoreDirs {
     dataRoot,
     documentsDir: path.join(dataRoot, 'documents'),
     outputDir: path.join(dataRoot, 'output'),
-    understoodDir: path.join(dataRoot, 'understood')
+    understoodDir: path.join(dataRoot, 'understood'),
+    tmpDir: path.join(dataRoot, 'tmp'),
+    trashDir: path.join(dataRoot, 'trash')
   };
 }
 
@@ -35,6 +40,8 @@ export function ensureStoreDirs(dataRoot: string): StoreDirs {
   fs.mkdirSync(dirs.documentsDir, { recursive: true });
   fs.mkdirSync(dirs.outputDir, { recursive: true });
   fs.mkdirSync(dirs.understoodDir, { recursive: true });
+  fs.mkdirSync(dirs.tmpDir, { recursive: true });
+  fs.mkdirSync(dirs.trashDir, { recursive: true });
   return dirs;
 }
 
@@ -48,12 +55,18 @@ function assertSafeStem(artifactStem: string): void {
 }
 
 /**
- * §12: managed paths are stored project-root-relative ("data/documents/...").
- * Resolve against the project root, then prove the result stays under dataRoot.
+ * §12: managed paths are stored as "data/documents/<stem>.<ext>" — relative to
+ * the store's parent folder. Resolve them against the CONFIGURED store root, not
+ * process.cwd(), so a relocated store (SAFEDOC_DATA_DIR) still works; then prove
+ * the result stays inside the store.
  */
 export function assertManagedPath(dataRoot: string, relativePath: string): string {
   const resolvedRoot = path.resolve(dataRoot);
-  const resolved = path.resolve(process.cwd(), relativePath);
+  const parts = relativePath.split(/[\\/]+/).filter(Boolean);
+  // Legacy rows are store-prefixed ("data/documents/..."); new rows are root-relative.
+  if (parts[0] === 'data' || parts[0] === path.basename(resolvedRoot)) parts.shift();
+
+  const resolved = path.resolve(resolvedRoot, ...parts);
   if (resolved !== resolvedRoot && !resolved.startsWith(resolvedRoot + path.sep)) {
     throw new Error(`Path escapes managed store root: "${relativePath}"`);
   }
@@ -62,9 +75,25 @@ export function assertManagedPath(dataRoot: string, relativePath: string): strin
 
 export function saveOriginal(dataRoot: string, buffer: Buffer, artifactStem: string, ext: string): string {
   assertSafeStem(artifactStem);
-  const relativePath = path.posix.join('data/documents', `${artifactStem}.${ext}`);
+  const relativePath = path.posix.join('documents', `${artifactStem}.${ext}`);
   const absolutePath = assertManagedPath(dataRoot, relativePath);
   fs.writeFileSync(absolutePath, buffer);
+  return relativePath;
+}
+
+/** Move a received temp file into the managed store (no second copy of the bytes). */
+export function storeOriginalFromFile(dataRoot: string, tmpPath: string, artifactStem: string, ext: string): string {
+  assertSafeStem(artifactStem);
+  const relativePath = path.posix.join('documents', `${artifactStem}.${ext}`);
+  const absolutePath = assertManagedPath(dataRoot, relativePath);
+  fs.rmSync(absolutePath, { force: true });
+  try {
+    fs.renameSync(tmpPath, absolutePath);
+  } catch {
+    // Different volume or a Windows lock: fall back to a copy, still atomic enough.
+    fs.copyFileSync(tmpPath, absolutePath);
+    fs.rmSync(tmpPath, { force: true });
+  }
   return relativePath;
 }
 
@@ -79,9 +108,161 @@ export function readOriginal(dataRoot: string, relativePath: string): Buffer {
 
 export function originalExists(dataRoot: string, relativePath: string): boolean {
   try {
-    return fs.existsSync(originalAbsolutePath(dataRoot, relativePath));
+    // A directory at the managed path is not a usable original.
+    return fs.statSync(originalAbsolutePath(dataRoot, relativePath)).isFile();
   } catch {
     return false;
+  }
+}
+
+export interface QuarantineEntry {
+  path: string;
+  name: string;
+  documentId: number | null;
+  partial: boolean;
+}
+
+/** Entries under data/trash. `.part` files are never valid recovery copies. */
+export function listQuarantineEntries(dataRoot: string): QuarantineEntry[] {
+  const dirs = getStoreDirs(dataRoot);
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(dirs.trashDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter(entry => entry.isFile())
+    .map(entry => {
+      const match = /^(\d+)_/.exec(entry.name);
+      return {
+        path: path.join(dirs.trashDir, entry.name),
+        name: entry.name,
+        documentId: match ? Number(match[1]) : null,
+        partial: entry.name.endsWith('.part')
+      };
+    });
+}
+
+function hashFile(filePath: string): string {
+  return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+/**
+ * Moves the original into data/trash before the row is deleted. A rename is
+ * atomic; the copy fallback is verified before the source is unlinked.
+ */
+export function quarantineOriginal(
+  dataRoot: string,
+  documentId: number,
+  relativePath: string,
+  expectedHash?: string
+): string {
+  const dirs = getStoreDirs(dataRoot);
+  const source = originalAbsolutePath(dataRoot, relativePath);
+  const target = path.join(dirs.trashDir, `${documentId}_${randomUUID()}.bin`);
+  fs.mkdirSync(dirs.trashDir, { recursive: true });
+
+  try {
+    fs.renameSync(source, target);
+    return target;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+  }
+
+  const partPath = `${target}.part`;
+  try {
+    fs.copyFileSync(source, partPath);
+    const sourceSize = fs.statSync(source).size;
+    const copySize = fs.statSync(partPath).size;
+    if (sourceSize !== copySize) {
+      throw new Error(`Quarantine copy size mismatch (${copySize} != ${sourceSize})`);
+    }
+    if (expectedHash && hashFile(partPath) !== expectedHash) {
+      throw new Error('Quarantine copy hash mismatch');
+    }
+    fs.renameSync(partPath, target);
+  } catch (error) {
+    fs.rmSync(partPath, { force: true });
+    throw error;
+  }
+
+  try {
+    fs.rmSync(source, { force: true });
+  } catch (error) {
+    // The verified copy remains; the live row and startup reconciliation handle it.
+    throw error;
+  }
+  return target;
+}
+
+/** Moves a quarantine copy back. Refuses to overwrite an existing original. */
+export function restoreQuarantinedOriginal(
+  dataRoot: string,
+  relativePath: string,
+  trashPath: string
+): void {
+  const target = originalAbsolutePath(dataRoot, relativePath);
+  if (fs.existsSync(target)) {
+    throw new Error('Original already exists; refusing to overwrite it');
+  }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  try {
+    fs.renameSync(trashPath, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    const partPath = `${target}.restore.part`;
+    try {
+      fs.copyFileSync(trashPath, partPath);
+      if (fs.statSync(partPath).size !== fs.statSync(trashPath).size) {
+        throw new Error('Restore copy size mismatch');
+      }
+      fs.renameSync(partPath, target);
+    } catch (copyError) {
+      fs.rmSync(partPath, { force: true });
+      throw copyError;
+    }
+    fs.rmSync(trashPath, { force: true });
+  }
+}
+
+export function purgeQuarantined(trashPath: string): void {
+  fs.rmSync(trashPath, { force: true });
+}
+
+/** Removes understood/output only; the original is intentionally untouched. */
+function removeDerivedArtifacts(dataRoot: string, artifactStem: string): string[] {
+  const dirs = getStoreDirs(dataRoot);
+  const failures: string[] = [];
+  if (!SAFE_STEM.test(artifactStem)) {
+    failures.push(`unsafe artifact stem: "${artifactStem}"`);
+    return failures;
+  }
+  const attempt = (label: string, action: () => void) => {
+    try {
+      action();
+    } catch (e) {
+      failures.push(`${label}: ${(e as Error).message}`);
+    }
+  };
+  attempt('understood', () =>
+    fs.rmSync(path.join(dirs.understoodDir, `${artifactStem}.json`), { force: true })
+  );
+  attempt('output', () =>
+    fs.rmSync(path.join(dirs.outputDir, artifactStem), { recursive: true, force: true })
+  );
+  return failures;
+}
+
+export function deleteDerivedArtifacts(
+  dataRoot: string,
+  artifactStem: string,
+  options: { strict?: boolean } = {}
+): void {
+  const failures = removeDerivedArtifacts(dataRoot, artifactStem);
+  if (failures.length > 0) {
+    if (options.strict) throw new Error(failures.join('; '));
+    console.warn(`[fileStore] could not remove derived artifacts for "${artifactStem}":`, failures.join('; '));
   }
 }
 
@@ -89,19 +270,26 @@ export function originalExists(dataRoot: string, relativePath: string): boolean 
  * Removal (FR-13 "Remove from SafeDocAI"): deletes ONLY managed paths —
  * original, stage-2 output dir, understood artifact. Unmanaged user paths are refused.
  */
-export function deleteManagedArtifacts(dataRoot: string, relativePath: string, artifactStem: string): void {
-  const dirs = getStoreDirs(dataRoot);
+export function deleteManagedArtifacts(
+  dataRoot: string,
+  relativePath: string,
+  artifactStem: string,
+  options: { strict?: boolean } = {}
+): void {
+  const failures = removeDerivedArtifacts(dataRoot, artifactStem);
 
-  try {
-    const abs = originalAbsolutePath(dataRoot, relativePath);
-    fs.rmSync(abs, { force: true });
-  } catch (e) {
-    console.warn(`[fileStore] refused to unlink non-managed path "${relativePath}":`, (e as Error).message);
+  // The original is the user's only copy: never remove it if cleanup already failed.
+  if (failures.length === 0) {
+    try {
+      fs.rmSync(originalAbsolutePath(dataRoot, relativePath), { force: true });
+    } catch (e) {
+      failures.push(`original: ${(e as Error).message}`);
+    }
   }
 
-  if (SAFE_STEM.test(artifactStem)) {
-    fs.rmSync(path.join(dirs.outputDir, artifactStem), { recursive: true, force: true });
-    fs.rmSync(path.join(dirs.understoodDir, `${artifactStem}.json`), { force: true });
+  if (failures.length > 0) {
+    if (options.strict) throw new Error(failures.join('; '));
+    console.warn(`[fileStore] could not remove every artifact for "${relativePath}":`, failures.join('; '));
   }
 }
 
@@ -148,8 +336,4 @@ const MIME_BY_TYPE: Record<string, string> = {
 
 export function mimeForType(fileType: string): string {
   return MIME_BY_TYPE[fileType] || 'application/octet-stream';
-}
-
-export function toDataUrl(buffer: Buffer, fileType: string): string {
-  return `data:${mimeForType(fileType)};base64,${buffer.toString('base64')}`;
 }

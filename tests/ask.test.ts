@@ -58,7 +58,7 @@ const hindiDoc = {
       file_name: 'Form.pdf',
       page_number: 1,
       chunk_index: 0,
-      text: 'आवेदक का नाम देवेश विश्वकर्मा पिता का नाम राम विश्वकर्मा जन्म तिथि 06/06/2006 पता ग्राम धस्का जनपद गोरखपुर'
+      text: 'आवेदक का नाम देवेश विश्वकर्मा पिता का नाम राम विश्वकर्मा जन्म तिथि 15/08/2005 पता ग्राम धस्का जनपद गोरखपुर'
     }
   ]
 };
@@ -103,9 +103,9 @@ test('retrieval skips non-success documents and garbled chunks', () => {
 /* ---------------- grounding validator ---------------- */
 
 test('critical tokens capture ids, dates and amounts only', () => {
-  const t = criticalTokens('Roll No 2023CS001, DOB 06/06/2006, paid Rs 1,250.00 on page 2');
+  const t = criticalTokens('Roll No 2023CS001, DOB 15/08/2005, paid Rs 1,250.00 on page 2');
   assert.ok(t.includes('2023cs001'));
-  assert.ok(t.includes('06062006'));
+  assert.ok(t.includes('15082005'));
   assert.ok(t.includes('125000'));
   assert.ok(!t.includes('2')); // single digit "page 2" is not critical
 });

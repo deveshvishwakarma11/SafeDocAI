@@ -14,8 +14,8 @@ function makeDoc(id: number, name: string, category: string, text: string): any 
 
 const deps: AskDeps = { synthesis: false, ollamaReady: async () => false, generate: async () => '' };
 
-const idCard = makeDoc(1, 'ID Card.pdf', 'Identity Document', `STUDENT IDENTITY CARD\nName : ASHA RANI\nDOB : 06-06-2006\nBlood Group : A+\nContact No. : 9876543210\nHome Address : Vill. Demo Po. Sample Distt.\nCityville\n${pad}`);
-const form = makeDoc(2, 'Application Form.pdf', 'Application Form', `Application Form\nASHA RANI\n(Full Name of the Applicant)\n(D.O.B)\n06/06/2006 Female\nEnrollment ID : M123X45\n${pad}`);
+const idCard = makeDoc(1, 'ID Card.pdf', 'Identity Document', `STUDENT IDENTITY CARD\nName : ASHA RANI\nDOB : 15-08-2005\nBlood Group : A+\nContact No. : 9876543210\nHome Address : Vill. Demo Po. Sample Distt.\nCityville\n${pad}`);
+const form = makeDoc(2, 'Application Form.pdf', 'Application Form', `Application Form\nASHA RANI\n(Full Name of the Applicant)\n(D.O.B)\n15/08/2005 Female\nEnrollment ID : M123X45\n${pad}`);
 const ticket = makeDoc(3, 'Train Ticket.pdf', 'Travel Ticket', `Passenger Details\nName : NA Address : NA\nAddress : Indian Railways New Delhi\nTicket Fare 1,200.00\n${pad}`);
 
 test('text helpers: labels and placeholders are not names', () => {
@@ -38,7 +38,7 @@ test('the same date in two documents is answered once with both sources, not "wh
   const r = await askQuestion('What is my date of birth?', [idCard, form, ticket], undefined, deps);
   assert.equal(r.intent, 'field_across_documents');
   assert.ok(r.answer!.includes('ID Card.pdf') && r.answer!.includes('Application Form.pdf'));
-  assert.ok(r.answer!.includes('06-06-2006') && r.answer!.includes('06/06/2006'));
+  assert.ok(r.answer!.includes('15-08-2005') && r.answer!.includes('15/08/2005'));
   assert.ok(!r.answer!.includes('Train Ticket'));
 });
 
@@ -46,7 +46,7 @@ test('different values in different documents are listed as different', () => {
   const other = makeDoc(4, 'Other.pdf', 'Identity Document', `STUDENT IDENTITY CARD\nName : MEERA ROY\nDOB : 01-01-1999\n${pad}`);
   const r = answerFieldAcrossDocuments('What is my date of birth?', [idCard, other], 'en');
   assert.ok(r!.answer!.includes('differs'));
-  assert.ok(r!.answer!.includes('06-06-2006') && r!.answer!.includes('01-01-1999'));
+  assert.ok(r!.answer!.includes('15-08-2005') && r!.answer!.includes('01-01-1999'));
 });
 
 test('the same name in two documents is one answer (not the first document\'s accident)', async () => {

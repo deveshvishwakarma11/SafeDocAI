@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Sparkles,
-  Layers,
   HelpCircle,
   Database,
   Cpu
@@ -172,7 +171,7 @@ export const ChatView: React.FC<Props> = ({
     }
 
     // Intent-specific labels: an all-fields dump is a SQLite field summary, not
-    // a vector search, and a copied line is a quote — say what actually ran.
+    // a bag-of-words fallback search, and a copied line is a quote — say what actually ran.
     const byIntent: Record<string, { text: string; cls: string; icon: React.ReactNode }> = {
       field_summary: {
         text: 'SQLite Field Summary',
@@ -229,7 +228,7 @@ export const ChatView: React.FC<Props> = ({
       case 'semantic_rag':
         return (
           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded border border-violet-200">
-            <Cpu size={10} /> Local Vector Search
+            <Cpu size={10} /> Local Text Search (BM25)
           </span>
         );
       case 'document_retrieval':
@@ -275,7 +274,7 @@ export const ChatView: React.FC<Props> = ({
               </span>
             </h3>
             <p className="text-xs text-[#2A1E39]/60">
-              Answers are 100% tied to stored documents with zero guesswork.
+              Answers are tied to stored documents and show their source.
             </p>
 
             {/* Scope chip: always visible, so it is obvious WHICH file answers */}
@@ -503,7 +502,7 @@ export const ChatView: React.FC<Props> = ({
                   Retrieving local evidence & verifying ground truth...
                 </p>
                 <p className="text-[10px] text-[#2A1E39]/60">
-                  SQLite exact lookup + local vector search
+                  SQLite exact lookup + BM25 text search
                 </p>
               </div>
             </div>

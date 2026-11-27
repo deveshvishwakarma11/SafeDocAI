@@ -2,13 +2,10 @@ import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   Database,
-  Cpu,
   Trash2,
   RefreshCw,
-  CheckCircle2,
   AlertTriangle,
-  User,
-  Play
+  User
 } from 'lucide-react';
 import { db } from '../utils/storage';
 import { StoredDocument, RuntimeDiagnostics } from '../types';
@@ -24,11 +21,11 @@ const EMPTY_DIAGNOSTICS: RuntimeDiagnostics = {
   sqlite_status: 'offline',
   sqlite_records_count: 0,
   sqlite_metadata_count: 0,
-  vector_engine_status: 'idle',
-  vector_chunks_count: 0,
+  retrieval_engine: 'bm25_lexical',
+  text_chunks_count: 0,
   local_llm_status: 'unavailable',
-  ocr_engine_status: 'active_eng_only',
-  network_egress_status: 'zero_egress_local',
+  ocr_engine_status: 'unavailable',
+  ocr_error: null,
   storage_bytes_used: 0
 };
 
@@ -38,8 +35,6 @@ export const SettingsView: React.FC<Props> = ({
   onOpenReadiness
 }) => {
   const [diagnostics, setDiagnostics] = useState<RuntimeDiagnostics>(EMPTY_DIAGNOSTICS);
-  const [offlineAuditResult, setOfflineAuditResult] = useState<string | null>(null);
-  const [isAuditing, setIsAuditing] = useState(false);
   const [isRebuilding, setIsRebuilding] = useState(false);
   const [showWipeConfirm, setShowWipeConfirm] = useState(false);
 
@@ -61,29 +56,11 @@ export const SettingsView: React.FC<Props> = ({
       const rebuilt = await db.rebuildIndex();
       await onRefreshDocs();
       await refreshDiagnostics();
-      alert(`Vector index rebuilt server-side: ${rebuilt} document(s) re-chunked from stored text.`);
+      alert(`Text index rebuilt server-side: ${rebuilt} document(s) re-chunked from stored text.`);
     } catch (e: any) {
       alert(`Rebuild failed: ${e.message || 'unknown error'}`);
     } finally {
       setIsRebuilding(false);
-    }
-  };
-
-  const handleRunOfflineAudit = async () => {
-    setIsAuditing(true);
-    setOfflineAuditResult(null);
-
-    try {
-      const diag = await db.runDiagnostics();
-      const egressLine =
-        'VERIFIED: 0 outbound integrations active. OCR, extraction, SQLite queries, vector search and answer synthesis all execute on this machine (loopback only).';
-      setOfflineAuditResult(
-        `Audit at ${new Date().toLocaleTimeString()} — ${egressLine} LLM engine: ${diag.local_llm_status} · OCR: ${diag.ocr_engine_status}.`
-      );
-    } catch (e: any) {
-      setOfflineAuditResult(`Audit failed: ${e.message || 'local engine unreachable'}`);
-    } finally {
-      setIsAuditing(false);
     }
   };
 
@@ -102,7 +79,7 @@ export const SettingsView: React.FC<Props> = ({
           System Settings & Local Privacy
         </h3>
         <p className="text-xs text-[#2A1E39]/70">
-          Inspect local storage health, run integrity checks, and audit data isolation boundaries.
+          Inspect local storage health, run integrity checks, and inspect data isolation boundaries.
         </p>
       </div>
 
@@ -111,35 +88,25 @@ export const SettingsView: React.FC<Props> = ({
         <div className="flex items-start justify-between relative z-10">
           <div className="space-y-2 max-w-xl">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold border border-emerald-400/30">
-              <ShieldCheck size={14} /> Local-First Architecture Guarantee
+              <ShieldCheck size={14} /> Local-First Architecture
             </div>
             <h4 className="text-lg font-black text-white">
-              Your Personal Documents Never Leave This Machine
+              Your personal documents are processed on this machine
             </h4>
             <p className="text-xs text-[#F5EFFF]/80 leading-relaxed">
               SafeDocAI stores your originals and metadata in a local SQLite database and managed
               file store under the app folder, answered by a local Ollama model. No cloud AI
               provider receives your document bytes, OCR text, or query history.
             </p>
-            <div className="pt-2">
-              <button
-                onClick={handleRunOfflineAudit}
-                disabled={isAuditing}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-white text-[#281238] hover:bg-[#F5EFFF] transition-colors cursor-pointer"
-              >
-                {isAuditing ? <RefreshCw size={13} className="animate-spin" /> : <Play size={13} />}
-                <span>{isAuditing ? 'Testing Network Isolation...' : 'Run Offline Egress Audit'}</span>
-              </button>
-            </div>
+            <p className="pt-2 text-[11px] text-[#F5EFFF]/70 leading-relaxed max-w-md">
+              No live egress audit has been run. SafeDocAI&apos;s server code only targets
+              127.0.0.1 (the local Ollama model); that is a code-level property, not a
+              packet-level measurement.
+            </p>
           </div>
           <MascotRobot size={90} mood="happy" className="hidden sm:block" />
         </div>
 
-        {offlineAuditResult && (
-          <div className="mt-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/40 text-xs text-emerald-200 font-mono">
-            {offlineAuditResult}
-          </div>
-        )}
       </div>
 
       {/* Persistence Architecture & Stats */}
@@ -155,12 +122,12 @@ export const SettingsView: React.FC<Props> = ({
             <p className="text-xl font-black text-[#281238]">{diagnostics.sqlite_records_count}</p>
           </div>
           <div className="p-3 rounded-2xl bg-[#FBF8FF] border border-[#D9CCFF]/50">
-            <p className="text-[10px] font-bold uppercase text-[#2A1E39]/50">Verified Fields</p>
+            <p className="text-[10px] font-bold uppercase text-[#2A1E39]/50">Extracted Fields</p>
             <p className="text-xl font-black text-[#7541DA]">{diagnostics.sqlite_metadata_count}</p>
           </div>
           <div className="p-3 rounded-2xl bg-[#FBF8FF] border border-[#D9CCFF]/50">
-            <p className="text-[10px] font-bold uppercase text-[#2A1E39]/50">Vector Chunks</p>
-            <p className="text-xl font-black text-[#8B42E8]">{diagnostics.vector_chunks_count}</p>
+            <p className="text-[10px] font-bold uppercase text-[#2A1E39]/50">Text Chunks</p>
+            <p className="text-xl font-black text-[#8B42E8]">{diagnostics.text_chunks_count}</p>
           </div>
           <div className="p-3 rounded-2xl bg-[#FBF8FF] border border-[#D9CCFF]/50">
             <p className="text-[10px] font-bold uppercase text-[#2A1E39]/50">Storage Used</p>
@@ -183,7 +150,7 @@ export const SettingsView: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-white text-[#281238] border border-[#D9CCFF] hover:bg-[#F5EFFF] transition-colors disabled:opacity-50"
           >
             <RefreshCw size={13} className={`text-[#7541DA] ${isRebuilding ? 'animate-spin' : ''}`} />
-            <span>{isRebuilding ? 'Rebuilding...' : 'Rebuild Vector Index'}</span>
+            <span>{isRebuilding ? 'Rebuilding...' : 'Rebuild Text Index'}</span>
           </button>
         </div>
       </div>
@@ -222,7 +189,7 @@ export const SettingsView: React.FC<Props> = ({
           Permanent Wipe & Reset
         </h4>
         <p className="text-xs text-red-800/80 leading-relaxed">
-          Remove all indexed documents, SQLite metadata, vector chunks, and managed original files
+          Remove all indexed documents, SQLite metadata, text chunks, and managed original files
           from this machine. This cannot be undone.
         </p>
 

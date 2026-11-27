@@ -4,7 +4,7 @@
  * the managed file store (Backend Schema §03/§04). The UI keeps the same `db`
  * handle, but every method is async and hits the local loopback API.
  */
-import { StoredDocument, RuntimeDiagnostics } from '../types';
+import { StoredDocument, RuntimeDiagnostics, IngestionJob } from '../types';
 
 interface ApiErrorBody {
   status?: string;
@@ -20,6 +20,15 @@ async function request<T>(path: string, init?: RequestInit & { allowStatuses?: n
     throw new Error(body?.error || `Request to ${path} failed (HTTP ${res.status})`);
   }
   return body;
+}
+
+export type CancelJobResult = 'cancelled' | 'cancelling' | 'finished' | 'not_found';
+
+export interface UploadResponse {
+  status: 'queued' | 'duplicate';
+  job_id?: string;
+  document?: StoredDocument;
+  error?: string;
 }
 
 export class DocumentRepository {
@@ -44,24 +53,61 @@ export class DocumentRepository {
   }
 
   /**
-   * Upload raw file bytes; the server hashes, dedupes, extracts, chunks and
-   * persists. Duplicate uploads resolve as `{ status: 'duplicate' }` (HTTP 409).
+   * Raw-bytes upload (no base64): the File is the request body, so the browser
+   * never builds a second copy of the bytes. The server answers 202 with a job
+   * id; progress and OCR stages are read from /api/jobs/:id.
    */
-  public async uploadDocument(payload: {
-    fileName: string;
-    fileType: string;
-    base64Data: string;
-    size: number;
-  }): Promise<{ status: 'success' | 'duplicate'; document?: StoredDocument; error?: string }> {
-    return request<{ status: 'success' | 'duplicate'; document?: StoredDocument; error?: string }>(
-      '/api/documents',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        allowStatuses: [409]
+  public uploadFile(
+    file: Blob,
+    fileName: string,
+    options: { onUploadProgress?: (percent: number) => void; signal?: AbortSignal } = {}
+  ): Promise<UploadResponse> {
+    return new Promise((resolve, reject) => {
+      if (options.signal?.aborted) {
+        reject(new DOMException('Upload cancelled', 'AbortError'));
+        return;
       }
-    );
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/uploads?fileName=${encodeURIComponent(fileName)}`);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.responseType = 'text';
+
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) {
+          options.onUploadProgress?.(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+
+      xhr.onload = () => {
+        let body: UploadResponse = { status: 'queued' };
+        try {
+          body = JSON.parse(xhr.responseText || '{}') as UploadResponse;
+        } catch {
+          // Non-JSON error page: fall through to the status-based message.
+        }
+        if (xhr.status === 202 || xhr.status === 200) resolve(body);
+        else reject(new Error(body.error || `Upload failed (HTTP ${xhr.status}).`));
+      };
+      xhr.onerror = () => reject(new Error('Could not reach the local SafeDocAI server.'));
+      xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'));
+
+      options.signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+      xhr.send(file);
+    });
+  }
+
+  public async getJob(id: string): Promise<IngestionJob> {
+    return request<IngestionJob>(`/api/jobs/${id}`, { allowStatuses: [404] });
+  }
+
+  public async listJobs(): Promise<IngestionJob[]> {
+    return request<IngestionJob[]>('/api/jobs');
+  }
+
+  public async cancelJob(id: string): Promise<CancelJobResult> {
+    const result = await request<{ result: CancelJobResult }>(`/api/jobs/${id}/cancel`, { method: 'POST' });
+    return result.result;
   }
 
   /** Re-run OCR/field extraction server-side from the stored original bytes. */
@@ -91,7 +137,7 @@ export class DocumentRepository {
     return result.removed || 0;
   }
 
-  /** Re-chunk all success documents server-side (Settings → Rebuild Vector Index). */
+  /** Re-chunk all success documents server-side (Settings → Rebuild search index). */
   public async rebuildIndex(): Promise<number> {
     const result = await request<{ success: boolean; rebuilt: number }>('/api/index/rebuild', {
       method: 'POST'

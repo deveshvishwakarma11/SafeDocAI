@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Shield, Search, FileText, CheckCircle2, ArrowRight, Sparkles } from 'lucide-react';
+import { X, Shield, CheckCircle2, ArrowRight } from 'lucide-react';
 import { MascotRobot } from './MascotArt';
 
 interface Props {
@@ -46,14 +46,14 @@ export const OnboardingModal: React.FC<Props> = ({ isOpen, onClose, onGetStarted
               </h3>
               <p className="text-sm text-[#2A1E39]/70 leading-relaxed">
                 SafeDocAI turns your scattered PDFs, marksheets, receipts, and identity cards into a
-                searchable, queryable personal knowledge base — <span className="font-semibold text-[#7541DA]">100% on your device</span>.
+                searchable, queryable personal knowledge base — <span className="font-semibold text-[#7541DA]">processed on your device</span>.
               </p>
               <div className="p-3.5 rounded-xl bg-[#F5EFFF] border border-[#D9CCFF] text-left text-xs text-[#281238] space-y-1.5">
                 <div className="flex items-center gap-2 font-bold text-[#7541DA]">
-                  <Shield size={14} /> Local-First Guarantee
+                  <Shield size={14} /> Local-first design
                 </div>
                 <p className="text-[#2A1E39]/70">
-                  Your files, OCR text, and AI embeddings never leave this device. No accounts, no subscriptions, no cloud leaks.
+                  Your files, OCR text and search index are processed on this device. No accounts, no subscriptions, no cloud services.
                 </p>
               </div>
             </div>
@@ -79,7 +79,7 @@ export const OnboardingModal: React.FC<Props> = ({ isOpen, onClose, onGetStarted
                 </div>
                 <div className="p-2.5 rounded-xl bg-[#FBF8FF] border border-[#D9CCFF] text-xs flex items-center gap-2 text-[#281238]">
                   <span className="font-bold text-[#7541DA]">“Summarize my health insurance policy”</span>
-                  <span className="text-[#2A1E39]/40 ml-auto">Semantic RAG</span>
+                  <span className="text-[#2A1E39]/40 ml-auto">Keyword search</span>
                 </div>
               </div>
             </div>
@@ -89,10 +89,10 @@ export const OnboardingModal: React.FC<Props> = ({ isOpen, onClose, onGetStarted
             <div className="space-y-4 max-w-md">
               <MascotRobot size={110} mood="happy" className="mx-auto" />
               <h3 className="text-xl font-extrabold text-[#281238]">
-                Grounded Evidence, Zero Hallucination
+                Answers with sources
               </h3>
               <p className="text-sm text-[#2A1E39]/70 leading-relaxed">
-                SafeDocAI follows the strict Grounding Contract: Answers lead with the verified fact,
+                SafeDocAI follows the strict Grounding Contract: Answers lead with the extracted fact,
                 cite the exact document and page, and show the source quote. If a fact cannot be proven, SafeDocAI will say so honestly.
               </p>
               <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-left text-xs text-emerald-800 space-y-1">

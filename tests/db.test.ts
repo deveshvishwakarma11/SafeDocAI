@@ -180,3 +180,17 @@ test('clearDocuments empties the registry and reports rows for artifact purge', 
   assert.equal(listDocuments(db).length, 0);
   assert.deepEqual(getDiagnosticCounts(db), { documents: 0, fields: 0, chunks: 0 });
 });
+
+test('pragmas: WAL, busy_timeout 5000 and foreign_keys ON', () => {
+  const { db, dir } = tempDb();
+  const journal = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
+  const busy = db.prepare('PRAGMA busy_timeout').get() as { timeout: number };
+  const fk = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
+
+  assert.equal(journal.journal_mode, 'wal');
+  assert.equal(busy.timeout, 5000);
+  assert.equal(fk.foreign_keys, 1);
+
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

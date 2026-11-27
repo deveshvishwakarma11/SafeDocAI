@@ -4,9 +4,7 @@ import {
   FileText,
   Trash2,
   Download,
-  ExternalLink,
   ShieldAlert,
-  Sparkles,
   RefreshCw,
   Eye,
   FileCode,
@@ -14,8 +12,7 @@ import {
   ChevronRight,
   Search,
   Copy,
-  Check,
-  FileCheck
+  Check
 } from 'lucide-react';
 import { StoredDocument, ExtractedField } from '../types';
 import { db } from '../utils/storage';
@@ -72,7 +69,7 @@ export const DocumentViewerModal: React.FC<Props> = ({
 
       const timer2 = setTimeout(() => {
         setRenderProgress(85);
-        setRenderStage('Mounting verified evidence & vector chunks...');
+        setRenderStage('Loading evidence and text chunks...');
       }, 250);
 
       const timer3 = setTimeout(() => {
@@ -165,7 +162,7 @@ export const DocumentViewerModal: React.FC<Props> = ({
       const updatedDoc = result.document;
       setDoc(updatedDoc);
       onDocumentUpdated?.(updatedDoc);
-      setOcrMessage('Successfully transcribed text and extracted verified fields!');
+      setOcrMessage('Text transcribed and fields extracted. Please check important values.');
       setLeftPaneMode('transcription');
     } catch (err: any) {
       setOcrMessage(`Notice: ${err.message || 'Re-run failed'}`);
@@ -279,7 +276,7 @@ export const DocumentViewerModal: React.FC<Props> = ({
                   Remove "{doc.file_name}" from SafeDocAI?
                 </p>
                 <p className="text-[11px] text-red-700">
-                  Derived artifacts and vector chunks will be purged. Your source file remains on disk.
+                  Derived artifacts and text chunks will be purged. Your source file remains on disk.
                 </p>
               </div>
             </div>
@@ -497,7 +494,7 @@ export const DocumentViewerModal: React.FC<Props> = ({
                         : 'text-[#2A1E39]/70 hover:text-[#281238]'
                     }`}
                   >
-                    Vector Chunks ({doc.chunks?.length || 0})
+                    Text Chunks ({doc.chunks?.length || 0})
                   </button>
                 </div>
 
@@ -519,7 +516,7 @@ export const DocumentViewerModal: React.FC<Props> = ({
               {activeTab === 'metadata' && (
                 <div className="p-4 overflow-y-auto space-y-3 flex-1">
                   <p className="text-xs text-[#2A1E39]/60 leading-normal">
-                    Verified against source OCR text. Values are stored in SQLite and cannot be fabricated.
+                    Extracted by rules from the document text. Each value shows its source line. OCR can misread characters, so check important values against the original.
                   </p>
 
                   {filteredFields && filteredFields.length > 0 ? (
@@ -538,14 +535,14 @@ export const DocumentViewerModal: React.FC<Props> = ({
                             {field.display_label}
                           </span>
                           <span
+                            title="Confidence is assigned by the extraction rule. It is not measured from OCR quality."
                             className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
                               field.confidence >= 0.95
                                 ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
                                 : 'text-amber-700 bg-amber-50 border-amber-200'
                             }`}
                           >
-                            {Math.round(field.confidence * 100)}%{' '}
-                            {field.confidence >= 0.95 ? 'verified' : 'OCR confidence'}
+                            {Math.round(field.confidence * 100)}% rule-based
                           </span>
                         </div>
 
@@ -574,11 +571,11 @@ export const DocumentViewerModal: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* Tab 2: Vector Chunks (Lazy Paginated) */}
+              {/* Tab 2: Text Chunks (Lazy Paginated) */}
               {activeTab === 'chunks' && (
                 <div className="p-4 overflow-y-auto space-y-3 flex-1">
                   <div className="flex items-center justify-between gap-3 text-xs text-[#2A1E39]/60">
-                    <span>Local semantic chunks (500-char / 50 overlap)</span>
+                    <span>Local text chunks (500-char / 50 overlap)</span>
                     <span className="font-semibold text-[#7541DA]">
                       Showing {Math.min(visibleChunkLimit, doc.chunks?.length || 0)} of {doc.chunks?.length || 0}
                     </span>

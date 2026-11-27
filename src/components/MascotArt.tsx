@@ -139,7 +139,7 @@ export const MascotHeroScene: React.FC<{ className?: string }> = ({ className = 
       {/* Ambient background glow */}
       <div className="absolute w-72 h-72 rounded-full bg-gradient-to-tr from-[#7541DA]/20 via-[#B768F2]/15 to-[#F3A9DB]/20 blur-2xl pointer-events-none" />
 
-      {/* Floating Paper 1 (Left: Verified Marksheet) */}
+      {/* Floating Paper 1 (Left: Marksheet illustration) */}
       <div className="absolute -left-2 top-8 transform -rotate-12 bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-lg border border-[#D9CCFF] flex items-center gap-2.5 z-10 animate-pulse">
         <div className="w-8 h-8 rounded-lg bg-[#7541DA]/10 flex items-center justify-center text-[#7541DA] font-bold text-xs">
           PDF
@@ -150,7 +150,7 @@ export const MascotHeroScene: React.FC<{ className?: string }> = ({ className = 
         </div>
       </div>
 
-      {/* Floating Paper 2 (Right: Verified Bill) */}
+      {/* Floating Paper 2 (Right: Bill illustration) */}
       <div className="absolute -right-4 top-16 transform rotate-6 bg-white/95 backdrop-blur-md p-3 rounded-xl shadow-lg border border-[#D9CCFF] flex items-center gap-2.5 z-10">
         <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600 font-bold text-xs">
           ₹
@@ -164,7 +164,7 @@ export const MascotHeroScene: React.FC<{ className?: string }> = ({ className = 
       {/* Floating Privacy Badge (Bottom Left) */}
       <div className="absolute left-4 bottom-2 transform -rotate-3 bg-[#281238] text-white px-3 py-1.5 rounded-lg shadow-md text-[11px] font-semibold flex items-center gap-1.5 z-10">
         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-        100% On-Device Safe
+        Processed on your device
       </div>
 
       {/* Central Mascot Robot */}

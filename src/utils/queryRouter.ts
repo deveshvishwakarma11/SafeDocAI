@@ -1,6 +1,5 @@
-import { QueryResult, StoredDocument, ExtractedField, SourceEvidence, QueryRoute } from '../types';
+import { QueryResult, StoredDocument, SourceEvidence } from '../types';
 import { vectorEngine } from './vectorEngine';
-import { matchFieldGroup, PARENT_CANDIDATE_FIELDS, SynonymGroup } from './fieldMatcher';
 
 export class QueryRouter {
   public static async executeQuery(
@@ -67,7 +66,7 @@ export class QueryRouter {
         detected_language: detectedLang,
         intent: 'unrelated_request',
         answer: detectedLang === 'hi' || detectedLang === 'hinglish'
-          ? 'SafeDocAI kewal aapke uploaded documents se verified jawab deta hai. Yeh sawaal aapke documents ke bahar hai.'
+          ? 'SafeDocAI kewal aapke uploaded documents ke aadhar par jawab deta hai. Yeh sawaal aapke documents ke bahar hai.'
           : 'SafeDocAI strictly answers queries about your stored personal documents. This question is outside the scope of your indexed documents.',
         evidence: [],
         is_insufficient_evidence: true,
@@ -85,7 +84,7 @@ export class QueryRouter {
         intent: `open_document_${doc.id}`,
         answer: detectedLang === 'hi' || detectedLang === 'hinglish'
           ? `Maine aapka dastavej "${doc.file_name}" khoj liya hai. Aap ise neeche inspect kar sakte hain.`
-          : `I found your document "${doc.file_name}" (${doc.category}). You can view the document and its verified fields below.`,
+          : `I found your document "${doc.file_name}" (${doc.category}). You can view the document and its extracted fields below.`,
         evidence: [
           {
             document_id: doc.id,
@@ -149,7 +148,7 @@ export class QueryRouter {
       };
     } catch (e: any) {
       // A user-initiated Stop must stay stopped — never fall through to local
-      // vector search and append an answer the user already cancelled.
+      // fallback search and append an answer the user already cancelled.
       if (e?.name === 'AbortError') throw e;
       console.warn('Local server unreachable, using the offline fallback search:', e);
     }
@@ -168,7 +167,7 @@ export class QueryRouter {
         confidence: Math.min(0.99, Number((r.score * 1.2).toFixed(2)))
       }));
 
-      const synthesizedAnswer = this.generateGroundedSemanticAnswer(query, topResults, detectedLang);
+      const synthesizedAnswer = this.generateGroundedSemanticAnswer(topResults, detectedLang);
 
       return {
         route: 'semantic_rag',
@@ -210,15 +209,15 @@ export class QueryRouter {
       if (targetDoc) {
         const fieldsList = (targetDoc.fields || []).map(f => `• **${f.display_label}**: \`${f.field_value}\``).join('\n');
 
-        // No verified fields → do not paste raw OCR as "details".
+        // No extracted fields → do not paste raw OCR as "details".
         if (!fieldsList) {
           return {
             route: 'exact_field',
             detected_language: detectedLang,
             intent: 'no_verified_fields',
             answer: detectedLang === 'hi' || detectedLang === 'hinglish'
-              ? `\`${targetDoc.file_name}\` se koi verified field extract nahi ho paya. Document viewer me **Re-run OCR** try karein.`
-              : `No verified fields could be extracted from **${targetDoc.file_name}**. Try **Re-run OCR** in the document viewer.`,
+              ? `\`${targetDoc.file_name}\` se koi extracted field extract nahi ho paya. Document viewer me **Re-run OCR** try karein.`
+              : `No extracted fields could be extracted from **${targetDoc.file_name}**. Try **Re-run OCR** in the document viewer.`,
             evidence: [],
             is_insufficient_evidence: true,
             latency_ms: Math.round(performance.now() - startTime)
@@ -232,8 +231,8 @@ export class QueryRouter {
           answer:
             `### 📄 **${targetDoc.file_name}** (${targetDoc.category})\n\n${fieldsList}\n\n` +
             (detectedLang === 'hi' || detectedLang === 'hinglish'
-              ? '*Yeh values stored transcription se padhi aur verify ki gayi hain.*'
-              : '*Values were read from the stored transcription and verified against it.*'),
+              ? '*Yeh values stored transcription se padhi gayi hain.*'
+              : '*Values were read from the stored transcription.*'),
           evidence: (targetDoc.fields || []).slice(0, 3).map(f => ({
             document_id: targetDoc.id,
             file_name: targetDoc.file_name,
@@ -293,7 +292,7 @@ export class QueryRouter {
     if (lang === 'hi' || lang === 'hinglish') {
       return `**Namaste! 🙏 Main aapka SafeDocAI personal document assistant hoon.**
 
-Main aapke stored documents (jaise marksheet, electricity bill, passbook, aadhaar) se verified details khojne me madad karta hoon.
+Main aapke stored documents (jaise marksheet, electricity bill, passbook, aadhaar) se document details khojne me madad karta hoon.
 
 **Aap mujhse pooch sakte hain:**
 • 🎓 *"Mera roll number kya hai?"*
@@ -306,7 +305,7 @@ Aap kis document ke baare mein jaankari chahte hain?`;
 
     return `**Hello! 👋 I'm your SafeDocAI personal document assistant.**
 
-I help you quickly find verified facts, retrieve exact numbers, and summarize your stored documents (currently **${count} documents** indexed).
+I help you quickly find extracted facts, retrieve exact numbers, and summarize your stored documents (currently **${count} documents** indexed).
 
 **You can ask me:**
 • 🎓 *"What is my roll number?"*
@@ -348,83 +347,7 @@ How can I help you today?`;
     return null;
   }
 
-  private static findExactFieldMatch(
-    lower: string,
-    docs: StoredDocument[],
-    filterDocId?: number
-  ): {
-    found: boolean;
-    isAmbiguous: boolean;
-    field?: ExtractedField;
-    document?: StoredDocument;
-    candidates: { doc: StoredDocument; field: ExtractedField }[];
-  } {
-    // Score-based matching: longest/most-specific keyword wins (fieldMatcher.ts)
-    const fieldMatch = matchFieldGroup(lower);
-    const matchedGroup: SynonymGroup | null = fieldMatch?.group || null;
-
-    if (!matchedGroup) {
-      return { found: false, isAmbiguous: false, candidates: [] };
-    }
-
-    const candidates: { doc: StoredDocument; field: ExtractedField }[] = [];
-    const targetDocs = filterDocId ? docs.filter(d => d.id === filterDocId) : docs;
-
-    // A "parent / guardian" question can be answered by father's or mother's name
-    const targetFieldNames =
-      matchedGroup.canonical === 'parent_name' ? PARENT_CANDIDATE_FIELDS : [matchedGroup.canonical];
-
-    for (const doc of targetDocs) {
-      for (const f of doc.fields || []) {
-        if (targetFieldNames.includes(f.field_name)) {
-          candidates.push({ doc, field: f });
-        }
-      }
-    }
-
-    if (candidates.length === 0) {
-      return { found: false, isAmbiguous: false, candidates: [] };
-    }
-
-    if (candidates.length === 1) {
-      return {
-        found: true,
-        isAmbiguous: false,
-        field: candidates[0].field,
-        document: candidates[0].doc,
-        candidates
-      };
-    }
-
-    for (const c of candidates) {
-      const baseName = c.doc.file_name.toLowerCase().replace(/\.[^.]+$/, '');
-      if (lower.includes(baseName) || (lower.includes('marksheet') && baseName.includes('marksheet')) || (lower.includes('bill') && baseName.includes('bill'))) {
-        return {
-          found: true,
-          isAmbiguous: false,
-          field: c.field,
-          document: c.doc,
-          candidates
-        };
-      }
-    }
-
-    return {
-      found: false,
-      isAmbiguous: true,
-      candidates
-    };
-  }
-
-  private static formatExactAnswer(field: ExtractedField, doc: StoredDocument, lang: 'en' | 'hi' | 'hinglish'): string {
-    if (lang === 'hi' || lang === 'hinglish') {
-      return `Aapke "${doc.file_name}" ke anusar, **${field.display_label}** hai:\n\n### **${field.field_value}**\n\n(Evidence: "${field.evidence_text}")`;
-    }
-    return `According to your **${doc.file_name}**, the **${field.display_label}** is:\n\n### **${field.field_value}**\n\nVerified from Page ${field.page_number || 1} with ${Math.round(field.confidence * 100)}% evidence confidence.`;
-  }
-
   private static generateGroundedSemanticAnswer(
-    query: string,
     results: { chunk: { file_name: string; text: string; page_number: number } }[],
     lang: 'en' | 'hi' | 'hinglish'
   ): string {
@@ -432,9 +355,9 @@ How can I help you today?`;
     const primarySnippet = results[0].chunk.text;
 
     if (lang === 'hi' || lang === 'hinglish') {
-      return `Aapke dastavej **${docNames.join(', ')}** se mili jankari ke anusar:\n\n${primarySnippet}\n\nYeh jankari seedhe aapke verified local text se retrieve ki gayi hai.`;
+      return `Aapke dastavej **${docNames.join(', ')}** se mili jankari ke anusar:\n\n${primarySnippet}\n\nYeh jankari seedhe aapke stored local text se retrieve ki gayi hai.`;
     }
 
-    return `Based on your verified records in **${docNames.join(', ')}**:\n\n${primarySnippet}\n\nThis response is grounded strictly in the retrieved document text on your local machine.`;
+    return `Based on your stored records in **${docNames.join(', ')}**:\n\n${primarySnippet}\n\nThis response is grounded strictly in the retrieved document text on your local machine.`;
   }
 }

@@ -24,12 +24,12 @@ interface ServerDiagnostics {
   sqlite_records_count: number;
   sqlite_metadata_count: number;
   schema_version: number;
-  vector_engine_status: string;
-  vector_chunks_count: number;
+  retrieval_engine: string;
+  text_chunks_count: number;
   local_llm_status: string;
   ollama_synthesis_enabled: boolean;
   ocr_engine_status: string;
-  network_egress_status: string;
+  ocr_error: string | null;
   storage_bytes_used: number;
 }
 
@@ -39,19 +39,15 @@ async function fetchDiagnostics(): Promise<ServerDiagnostics> {
   return res.json();
 }
 
-function describeOcr(status: string): string {
+function describeOcr(status: string, error?: string | null): string {
   switch (status) {
     case 'active_eng_hin':
       return 'eng + hin — loaded offline from data/tessdata';
     case 'active_eng_only':
       return 'eng only — offline (drop hin.traineddata into data/tessdata for Hindi)';
     default:
-      return 'unavailable — no local traineddata / worker failed to start';
+      return `unavailable — ${error || 'no local traineddata / worker failed to start'}`;
   }
-}
-
-function describeEgress(_status: string): string {
-  return 'zero_egress_local — no cloud integration exists; OCR, extraction and answers all run on this machine';
 }
 
 export const RuntimeReadinessModal: React.FC<Props> = ({ isOpen, onClose }) => {
@@ -103,9 +99,9 @@ export const RuntimeReadinessModal: React.FC<Props> = ({ isOpen, onClose }) => {
     addLog(
       `[1/5] sqlite: ${d.sqlite_status} — documents=${d.sqlite_records_count}, fields=${d.sqlite_metadata_count}, schema_v${d.schema_version}`
     );
-    addLog(`[2/5] vector index: ${d.vector_chunks_count} chunks (${d.vector_engine_status})`);
-    addLog(`[3/5] OCR engine: ${describeOcr(d.ocr_engine_status)}`);
-    addLog(`[4/5] network egress: ${describeEgress(d.network_egress_status)}`);
+    addLog(`[2/5] text index (BM25): ${d.text_chunks_count} chunks from SQLite`);
+    addLog(`[3/5] OCR engine: ${describeOcr(d.ocr_engine_status, d.ocr_error)}`);
+    addLog('[4/5] network egress: not measured — no live audit has been run');
     addLog(
       `[5/5] local LLM: ${d.local_llm_status}, synthesis ${d.ollama_synthesis_enabled ? 'ON (OLLAMA_SYNTHESIS=1)' : 'off (deterministic engines answer instantly)'} · storage ${(d.storage_bytes_used / 1024).toFixed(0)} KB`
     );
@@ -173,23 +169,23 @@ export const RuntimeReadinessModal: React.FC<Props> = ({ isOpen, onClose }) => {
               </div>
               <p className="text-xs text-[#2A1E39]/70 leading-relaxed">
                 {d
-                  ? `${d.sqlite_records_count} documents, ${d.sqlite_metadata_count} verified evidence fields (schema v${d.schema_version}).`
+                  ? `${d.sqlite_records_count} documents, ${d.sqlite_metadata_count} extracted evidence fields (schema v${d.schema_version}).`
                   : 'Waiting for server…'}
               </p>
             </div>
 
-            {/* Vector chunks */}
+            {/* Text index */}
             <div className="p-4 rounded-xl border border-[#D9CCFF]/80 bg-[#FBF8FF]">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold text-[#281238] flex items-center gap-1.5">
                   <FileText size={15} className="text-[#7541DA]" />
-                  Local Vector Chunks
+                  Local Text Index
                 </span>
-                {d ? pill(d.vector_chunks_count >= 0, d.vector_engine_status) : <span className="text-[11px] text-[#2A1E39]/50">…</span>}
+                {d ? pill(d.retrieval_engine === 'bm25_lexical', 'bm25') : <span className="text-[11px] text-[#2A1E39]/50">…</span>}
               </div>
               <p className="text-xs text-[#2A1E39]/70 leading-relaxed">
                 {d
-                  ? `${d.vector_chunks_count} text chunks indexed (500-char / 50 overlap, stored in SQLite).`
+                  ? `${d.text_chunks_count} text chunks indexed (500-char / 50 overlap) for BM25 lexical retrieval.`
                   : 'Waiting for server…'}
               </p>
             </div>
@@ -206,7 +202,7 @@ export const RuntimeReadinessModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   : <span className="text-[11px] text-[#2A1E39]/50">…</span>}
               </div>
               <p className="text-xs text-[#2A1E39]/70 leading-relaxed">
-                {d ? describeOcr(d.ocr_engine_status) : 'Waiting for server…'}
+                {d ? describeOcr(d.ocr_engine_status, d.ocr_error) : 'Waiting for server…'}
               </p>
             </div>
 
@@ -235,12 +231,14 @@ export const RuntimeReadinessModal: React.FC<Props> = ({ isOpen, onClose }) => {
                   <WifiOff size={15} className="text-emerald-600" />
                   Network Egress
                 </span>
-                {d
-                  ? pill(true, d.network_egress_status)
-                  : <span className="text-[11px] text-[#2A1E39]/50">…</span>}
+                <span className="text-[11px] font-bold text-[#2A1E39]/50 border border-[#D9CCFF] rounded-full px-2 py-0.5">
+                  not measured
+                </span>
               </div>
               <p className="text-xs text-[#2A1E39]/70 leading-relaxed">
-                {d ? describeEgress(d.network_egress_status) : 'Waiting for server…'}
+                {d
+                  ? "No live egress audit has been run. SafeDocAI's server code only targets 127.0.0.1 (Ollama); this is not a packet-level measurement."
+                  : 'Waiting for server…'}
               </p>
             </div>
 
@@ -280,8 +278,8 @@ export const RuntimeReadinessModal: React.FC<Props> = ({ isOpen, onClose }) => {
             <div className="font-mono text-xs text-white/80 space-y-1 max-h-40 overflow-y-auto">
               {testLog.length === 0 ? (
                 <p className="text-white/40 italic">
-                  Click 'Run Diagnostics' to fetch live SQLite counts, vector chunk totals, OCR
-                  languages, egress configuration and storage usage from the running server.
+                  Click 'Run Diagnostics' to fetch live SQLite counts, text chunk totals, OCR
+                  languages and storage usage from the running server.
                 </p>
               ) : (
                 testLog.map((line, idx) => (
@@ -290,7 +288,7 @@ export const RuntimeReadinessModal: React.FC<Props> = ({ isOpen, onClose }) => {
                     className={
                       /FAILED|WARNING/i.test(line)
                         ? 'text-red-400 font-semibold'
-                        : /healthy|zero_egress/i.test(line)
+                        : /healthy|bm25/i.test(line)
                           ? 'text-emerald-400'
                           : ''
                     }

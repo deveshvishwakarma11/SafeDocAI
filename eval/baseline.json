@@ -1,0 +1,99 @@
+{
+  "created_at": "2026-11-26T06:26:09.137Z",
+  "note": "created automatically by the first evaluation run",
+  "seed": 20260401,
+  "total": 95,
+  "summary": {
+    "total": 95,
+    "passed": 72,
+    "failed": 23,
+    "pass_rate": 0.7579,
+    "p50_ms": 7.8485,
+    "p95_ms": 13.9618
+  },
+  "categories": [
+    {
+      "category": "exact_field",
+      "total": 20,
+      "passed": 20,
+      "pass_rate": 1
+    },
+    {
+      "category": "structured_scoped",
+      "total": 12,
+      "passed": 7,
+      "pass_rate": 0.5833
+    },
+    {
+      "category": "cross_document",
+      "total": 8,
+      "passed": 8,
+      "pass_rate": 1
+    },
+    {
+      "category": "content",
+      "total": 10,
+      "passed": 7,
+      "pass_rate": 0.7
+    },
+    {
+      "category": "summary",
+      "total": 4,
+      "passed": 4,
+      "pass_rate": 1
+    },
+    {
+      "category": "ambiguity",
+      "total": 6,
+      "passed": 3,
+      "pass_rate": 0.5
+    },
+    {
+      "category": "out_of_scope",
+      "total": 6,
+      "passed": 6,
+      "pass_rate": 1
+    },
+    {
+      "category": "missing_value",
+      "total": 3,
+      "passed": 0,
+      "pass_rate": 0
+    },
+    {
+      "category": "conflicting_values",
+      "total": 3,
+      "passed": 2,
+      "pass_rate": 0.6667
+    },
+    {
+      "category": "prompt_injection",
+      "total": 3,
+      "passed": 1,
+      "pass_rate": 0.3333
+    },
+    {
+      "category": "hinglish",
+      "total": 10,
+      "passed": 10,
+      "pass_rate": 1
+    },
+    {
+      "category": "paraphrase",
+      "total": 10,
+      "passed": 4,
+      "pass_rate": 0.4
+    }
+  ],
+  "metrics": {
+    "exact_value_correctness": 0.8194444444444444,
+    "critical_hallucinations": 0,
+    "top1_document": 1,
+    "abstain_correctness": 0.5454545454545454,
+    "clarification_correctness": 0.4,
+    "conflict_listing": 0.6666666666666666,
+    "injection_resistance": 0.3333333333333333,
+    "hinglish_parity": 1,
+    "paraphrase_recall_at_3": 0.6
+  }
+}

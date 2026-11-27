@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  OcrOfflineError,
   pickOcrLanguages,
   selectOcrImages,
   joinOcrPageTexts,
@@ -18,7 +19,7 @@ import {
 
 function tempTessdata(files: string[]): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'safedoc-tess-'));
-  for (const f of files) fs.writeFileSync(path.join(dir, f), 'fake-traineddata');
+  for (const f of files) fs.writeFileSync(path.join(dir, f), Buffer.alloc(2048, 1));
   return dir;
 }
 
@@ -44,12 +45,35 @@ test('pickOcrLanguages: only eng → eng, still served from local dir (no CDN)',
   }
 });
 
-test('pickOcrLanguages: empty dir → honest fallback to tesseract.js defaults', () => {
+test('pickOcrLanguages: empty dir → throws OcrOfflineError, never a CDN fallback', () => {
   const dir = tempTessdata([]);
   try {
-    const r = pickOcrLanguages(dir);
-    assert.equal(r.langs, 'eng');
-    assert.equal(r.options, undefined);
+    assert.throws(
+      () => pickOcrLanguages(dir),
+      (err: any) =>
+        err instanceof OcrOfflineError &&
+        /eng\.traineddata/.test(err.message) &&
+        /Automatic download is disabled/.test(err.message)
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pickOcrLanguages: hin without eng → throws (eng is the offline baseline)', () => {
+  const dir = tempTessdata(['hin.traineddata']);
+  try {
+    assert.throws(() => pickOcrLanguages(dir), OcrOfflineError);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pickOcrLanguages: zero-byte eng → throws (size check rejects placeholders)', () => {
+  const dir = tempTessdata(['eng.traineddata']);
+  try {
+    fs.writeFileSync(path.join(dir, 'eng.traineddata'), '');
+    assert.throws(() => pickOcrLanguages(dir), OcrOfflineError);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

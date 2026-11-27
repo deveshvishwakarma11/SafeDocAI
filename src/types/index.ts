@@ -101,24 +101,38 @@ export interface ChatMessage {
   is_cancelled?: boolean;
 }
 
+export type IngestionStage =
+  | 'queued'
+  | 'uploading'
+  | 'extracting'
+  | 'ocr'
+  | 'understanding'
+  | 'indexing'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
 export interface IngestionJob {
   job_id: string;
   file_name: string;
-  file_size: number;
-  stage: 'queued' | 'uploading' | 'ocr_parsing' | 'understanding' | 'validating_evidence' | 'indexing' | 'completed' | 'failed' | 'cancelled';
+  file_size?: number;
+  stage: IngestionStage;
+  status?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   progress: number; // 0 to 100
+  detail?: string; // server text, e.g. "Reading page 3 of 10"
   error?: string;
   document_id?: number;
+  document?: StoredDocument;
 }
 
 export interface RuntimeDiagnostics {
   sqlite_status: 'healthy' | 'degraded' | 'offline';
   sqlite_records_count: number;
   sqlite_metadata_count: number;
-  vector_engine_status: 'healthy' | 'indexing' | 'idle';
-  vector_chunks_count: number;
+  retrieval_engine: 'bm25_lexical';
+  text_chunks_count: number;
   local_llm_status: 'connected_ollama' | 'unavailable';
   ocr_engine_status: 'active_eng_hin' | 'active_eng_only' | 'unavailable';
-  network_egress_status: 'zero_egress_local' | 'offline_verified';
+  ocr_error: string | null;
   storage_bytes_used: number;
 }

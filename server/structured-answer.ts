@@ -147,7 +147,7 @@ function result(doc: any, intent: string, lang: Lang, answer: string, evidence: 
   };
 }
 
-/** "(751 ) KIPM COLLEGE" -> "KIPM COLLEGE (code 751)". */
+/** "(751 ) SAMPLE INSTITUTE" -> "SAMPLE INSTITUTE (code 751)". */
 function splitCode(value: string): string {
   const m = value.match(/^\(\s*(\d+)\s*\)\s*(.+)$/);
   return m ? `${m[2].trim()} (code ${m[1]})` : value;

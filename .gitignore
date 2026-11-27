@@ -6,8 +6,21 @@ data/*
 build/
 dist/
 coverage/
+# Evaluation fixtures are regenerated deterministically by `npm run eval:fixtures`.
+eval/fixtures/
+eval/ocr/
+# Generated reports and local backups never belong in the repository.
+reports/
+.backup/
+*.tgz
+*.zip
+# Graphify knowledge-graph output (see .agents/skills/graphify).
+graphify-out/
 .DS_Store
 *.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 server.pid
 .env*
 !.env.example

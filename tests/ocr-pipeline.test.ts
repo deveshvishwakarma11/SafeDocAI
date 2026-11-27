@@ -27,8 +27,8 @@ function line(...pairs: Array<[string, number]>): OcrLine {
 /* ---------------- transcript cleanup ---------------- */
 
 test('low-confidence junk words are dropped, real words are kept', () => {
-  const l = line(['Name', 96], [':', 80], ['SAMPLE', 95], ['VISHWAKARMA', 94], ['gery', 20], ['“जा', 30]);
-  assert.equal(cleanLine(l), 'Name : SAMPLE APPLICANT');
+  const l = line(['Name', 96], [':', 80], ['RAHUL', 95], ['SHARMA', 94], ['gery', 20], ['“जा', 30]);
+  assert.equal(cleanLine(l), 'Name : RAHUL SHARMA');
 });
 
 test('random Devanagari is dropped unless the engine is confident', () => {
@@ -47,16 +47,16 @@ test('vertical "I D E N T I T Y" letters and icon specks produce no line', () =>
 });
 
 test('leading border/logo symbol is stripped from a real line', () => {
-  assert.equal(cleanLine(line(['\\', 89], ['KIPM', 95], ['COLLEGE', 94])), 'KIPM COLLEGE');
+  assert.equal(cleanLine(line(['\\', 89], ['SAMPLE', 95], ['INSTITUTE', 94])), 'SAMPLE INSTITUTE');
 });
 
 test('cleanLines gives one line per text line', () => {
   const out = cleanLines([
-    line(['Roll', 95], ['No.', 95], [':', 90], ['0000000000000', 93]),
+    line(['Roll', 95], ['No.', 95], [':', 90], ['2211001234567', 93]),
     line(['x', 5]),
     line(['Police', 90], ['Station', 90])
   ]);
-  assert.equal(out, 'Roll No. : 0000000000000\nPolice Station');
+  assert.equal(out, 'Roll No. : 2211001234567\nPolice Station');
 });
 
 test('linesFromBlocks flattens tesseract.js blocks', () => {
@@ -128,15 +128,15 @@ test('an undecodable image falls back to OCR on the original bytes', async () =>
 
 test('address continues on the next line after "Distt." (real ID card case)', () => {
   const text =
-    'Police Station : Kauriram\nHome Address : Vill. Dhaska Po. Kauriram Distt.\nGorakhpur\nStudent Signature of Issuing Authority';
+    'Police Station : Rampur\nHome Address : Vill. Rampur Po. Rampur Distt.\nCityville\nStudent Signature of Issuing Authority';
   const a = extractAddress(text);
-  assert.equal(a?.value, 'Vill. Dhaska Po. Kauriram Distt. Gorakhpur');
-  assert.ok(a?.evidence.includes('Gorakhpur'));
+  assert.equal(a?.value, 'Vill. Rampur Po. Rampur Distt. Cityville');
+  assert.ok(a?.evidence.includes('Cityville'));
 });
 
 test('continuation ignores OCR debris before the place name', () => {
-  assert.equal(addressContinuation('p> | Gorakhpur'), 'Gorakhpur');
-  assert.equal(addressContinuation('oe | Gorakhpur'), 'Gorakhpur');
+  assert.equal(addressContinuation('p> | Cityville'), 'Cityville');
+  assert.equal(addressContinuation('oe | Cityville'), 'Cityville');
   assert.equal(addressContinuation('Lucknow 226001'), 'Lucknow 226001');
 });
 
@@ -160,25 +160,25 @@ test('comma at the end of the first line also continues the address', () => {
 /* ---------------- end to end on a clean transcript ---------------- */
 
 const CARD = [
-  'KIPM COLLEGE OF ENGINEERING & TECHNOLOGY',
-  'PLOT No. BL 1 & 2, SECTOR-9, GIDA, GORAKHPUR-273 209',
-  'Student ID: KIPM/761/CSE/067 Session: 2024-2028',
-  'Name : SAMPLE APPLICANT',
-  "Father's Name : Mr. Ashok Vishwakarma",
+  'SAMPLE INSTITUTE OF ENGINEERING SAMPLE INSTITUTE OF ENGINEERING & TECHNOLOGY TECHNOLOGY',
+  'PLOT No. BL 1 & 2, SECTOR-9, GIDA, DEMOPUR-273 209',
+  'Student ID: DEMO/101/CSE/042 Session: 2024-2028',
+  'Name : RAHUL SHARMA',
+  "Father's Name : Mr. Suresh Sharma",
   'Course/Branch : B.Tech | CSE',
-  'Roll No. : 0000000000000',
-  'Blood Group : A+ DOB : 06-06-2006',
+  'Roll No. : 2211001234567',
+  'Blood Group : A+ DOB : 15-08-2005',
   'Contact No. : 9163791592',
-  'Police Station : Kauriram',
-  'Home Address : Vill. Dhaska Po. Kauriram Distt.',
-  'Gorakhpur'
+  'Police Station : Rampur',
+  'Home Address : Vill. Rampur Po. Rampur Distt.',
+  'Cityville'
 ].join('\n');
 
 test('clean ID-card transcript yields the full address and a clean course', () => {
   const fields = extractRealEntities(CARD, 'ID Card.pdf', 'pdf').fields;
   const get = (n: string) => fields.find(f => f.field_name === n)?.field_value;
-  assert.equal(get('residential_address'), 'Vill. Dhaska Po. Kauriram Distt. Gorakhpur');
+  assert.equal(get('residential_address'), 'Vill. Rampur Po. Rampur Distt. Cityville');
   assert.equal(get('course_branch'), 'B.Tech | CSE'); // must not glue the next line's "Roll No."
   assert.equal(get('contact_number'), '9163791592');
-  assert.equal(get('date_of_birth'), '06-06-2006');
+  assert.equal(get('date_of_birth'), '15-08-2005');
 });

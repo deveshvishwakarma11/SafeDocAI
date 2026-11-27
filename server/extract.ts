@@ -36,36 +36,59 @@ export interface RawEntityAnalysis {
 
 export type OcrStatus = 'active_eng_hin' | 'active_eng_only' | 'unavailable';
 
+/** OCR cannot run offline on this machine: no usable local model, or the worker failed to start. */
+export class OcrOfflineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OcrOfflineError';
+  }
+}
+
+/**
+ * Preliminary check only: a non-empty file is not proof of a valid model.
+ * A corrupt file passes this and fails inside tesseract, whose error is captured below.
+ */
+const MIN_TRAINEDDATA_BYTES = 1000;
+
 let workerPromise: Promise<any> | null = null;
 let ocrState: OcrStatus = 'unavailable';
+let ocrError: string | null = null;
 
 export function ocrStatus(): OcrStatus {
   return ocrState;
 }
 
+/** Actual worker-init failure text, shown in diagnostics; null while OCR is usable. */
+export function ocrErrorMessage(): string | null {
+  return ocrError;
+}
+
 /** Languages we can serve OFFLINE from a local tessdata directory. */
 export function pickOcrLanguages(tessdataDir: string): {
   langs: string;
-  options: { langPath: string; cachePath: string; gzip: boolean } | undefined;
+  options: { langPath: string; cachePath: string; gzip: boolean };
 } {
-  const available = ['eng', 'hin'].filter(l =>
-    fs.existsSync(path.join(tessdataDir, `${l}.traineddata`))
-  );
-  if (available.length > 0) {
-    return {
-      langs: available.join('+'),
-      // `gzip: false` — shipped traineddata files are plain, not .gz;
-      // tesseract.js would otherwise request `<lang>.traineddata.gz` and crash.
-      options: {
-        langPath: tessdataDir,
-        cachePath: path.join(tessdataDir, '.cache'),
-        gzip: false
-      }
-    };
+  const usable = (lang: string) => {
+    const stat = fs.statSync(path.join(tessdataDir, `${lang}.traineddata`), { throwIfNoEntry: false });
+    return Boolean(stat && stat.size >= MIN_TRAINEDDATA_BYTES);
+  };
+  // eng is the baseline: never start a worker that would fetch languages remotely.
+  if (!usable('eng')) {
+    throw new OcrOfflineError(
+      `OCR offline: no valid eng.traineddata in ${tessdataDir}. ` +
+        'Automatic download is disabled — restore the local tessdata files.'
+    );
   }
-  // No local files: fall back to tesseract.js defaults (CDN or its own cache) —
-  // reported honestly through ocrStatus().
-  return { langs: 'eng', options: undefined };
+  return {
+    langs: usable('hin') ? 'eng+hin' : 'eng',
+    // `gzip: false` — shipped traineddata files are plain, not .gz;
+    // tesseract.js would otherwise request `<lang>.traineddata.gz` and crash.
+    options: {
+      langPath: tessdataDir,
+      cachePath: path.join(tessdataDir, '.cache'),
+      gzip: false
+    }
+  };
 }
 
 /**
@@ -111,15 +134,16 @@ export async function getTesseractWorker(): Promise<any> {
           preserve_interword_spaces: '1'
         });
         ocrState = langs.includes('hin') ? 'active_eng_hin' : 'active_eng_only';
+        ocrError = null;
         return worker;
       } catch (err) {
-        console.error(
-          '[ocr] Tesseract worker init failed (offline and no cached traineddata?):',
-          (err as Error).message
-        );
+        // Capture the real failure (missing file, corrupt model, engine error) for diagnostics.
+        const message = (err as Error)?.message || String(err);
+        ocrError = message;
+        console.error('[ocr] OFFLINE: Tesseract worker init failed:', message);
         ocrState = 'unavailable';
         workerPromise = null;
-        throw err;
+        throw err instanceof OcrOfflineError ? err : new OcrOfflineError(`OCR unavailable: ${message}`);
       }
     })();
   }
@@ -179,6 +203,27 @@ export async function extractTextFromPdfBuffer(
   return { text: '', pages: 1 };
 }
 
+/**
+ * The first pdf-parse call initialises pdfjs and blocks the event loop
+ * (~1.9 s measured on a low-spec laptop, 7 ms for every later call). Run one
+ * throwaway parse at startup so an upload never freezes /api/health.
+ */
+let pdfParserWarmed = false;
+
+export async function warmPdfParser(): Promise<void> {
+  if (pdfParserWarmed) return;
+  pdfParserWarmed = true;
+  const warmup = Buffer.from(
+    '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R>>endobj\n4 0 obj<</Length 30>>stream\nBT /F1 10 Tf 10 100 Td (warm) Tj ET\nendstream\nendobj\ntrailer<</Root 1 0 R>>\n%%EOF\n',
+    'latin1'
+  );
+  try {
+    await extractTextFromPdfBuffer(warmup);
+  } catch {
+    // Warm-up only: the parse cost is paid even when this synthetic file fails.
+  }
+}
+
 /** Extract embedded JPEG images from a scanned PDF buffer (largest first). */
 export function extractImagesFromPdfBuffer(buffer: Buffer): Buffer[] {
   const images: Buffer[] = [];
@@ -215,13 +260,13 @@ export function cleanExtractedValue(str: string | undefined): string {
  * Trim OCR tail noise from a labelled value.
  *
  * OCR commonly glues the next label / a stray fragment onto the same line
- * (`SAMPLE APPLICANT gery “जा`, `Mr. Ashok Vishwakarma bs 2`). A stored value
+ * (`RAHUL SHARMA gery “जा`, `Mr. Suresh Sharma bs 2`). A stored value
  * must be the real value only — junk tails made the viewer and every answer
  * look broken even though the words themselves were correct.
  */
 /**
  * Common OCR garbage fragments that follow a real value on the same line
- * (e.g. "B.Tech | CSE is Si", "Mr. Ashok Vishwakarma bs 2").
+ * (e.g. "B.Tech | CSE is Si", "Mr. Suresh Sharma bs 2").
  */
 export const OCR_NOISE_TAIL = /\s+(?:is|si|ad|he|re|bs|ee|ie)\b.*$/i;
 
@@ -303,7 +348,7 @@ const NOT_PLACE_LINE =
 
 /**
  * Continuation text from the line after the address label, e.g.
- * "p> | Gorakhpur" -> "Gorakhpur". Returns null when the line is not a
+ * "p> | Cityville" -> "Cityville". Returns null when the line is not a
  * plausible place name (a field label, signature caption, OCR debris...).
  */
 export function addressContinuation(line: string | undefined): string | null {
@@ -332,7 +377,7 @@ export function extractAddress(rawText: string): { value: string; evidence: stri
     // is not the person's address.
     if (!/(?:home|residential|permanent|communication|correspondence|present|current)/i.test(m[0]) && ORG_WORDS.test(value)) continue;
     let evidence = m[0].trim();
-    // "...Kauriram Distt." + next line "Gorakhpur" is one address.
+    // "...Rampur Distt." + next line "Cityville" is one address.
     // (trimOcrTail strips a trailing comma, so test the raw text as well)
     if (ADDRESS_CONTINUES.test(value) || ADDRESS_CONTINUES.test(m[1].trim())) {
       const extra = addressContinuation(lines[i + 1]);
@@ -542,7 +587,7 @@ export function extractRealEntities(
   }
 
   // Forms that print the VALUE first and the label under it in brackets:
-  //   SAMPLE APPLICANT
+  //   RAHUL SHARMA
   //   (Full Name of the Applicant)
   if (!fields.some(f => f.field_name === 'candidate_name')) {
     const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -649,7 +694,7 @@ export function extractRealEntities(
     addField('date_of_birth', 'Date of Birth', dobLabelMatch[1].trim(), dobLabelMatch[0].trim(), 0.99, 'date');
   } else if (
     // Layouts that print the label in brackets with the value on the NEXT line
-    // ("(D.O.B)\n06/06/2006") — search a short window after the label only.
+    // ("(D.O.B)\n15/08/2005") — search a short window after the label only.
     (() => {
       const near = rawText.match(
         /(?:date\s*of\s*birth|d\.?\s*o\.?\s*b\.?)\s*\)?\s*[:=\-]?\s*([\s\S]{0,160})/i
@@ -699,7 +744,7 @@ export function extractRealEntities(
     addField('contact_number', 'Contact Number', contactMatch[1], contactMatch[0].trim(), 0.97, 'identifier');
   }
 
-  // --- 7d. Student ID / enrollment ID (e.g. KIPM/761/CSE/067) ---
+  // --- 7d. Student ID / enrollment ID (e.g. DEMO/101/CSE/042) ---
   const studentIdMatch = rawText.match(
     /(?:student\s*id|enrol{1,2}ment\s*id|student\s*code)\s*\)?\s*[:=\-]?\s*([A-Z0-9]+(?:[\/|-][A-Z0-9]+){1,6})/i
   );

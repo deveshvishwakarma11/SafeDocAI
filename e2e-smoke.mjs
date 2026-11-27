@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const BASE = process.env.E2E_BASE || 'http://127.0.0.1:3100';
+// Isolated runs point SAFEDOC_DATA_DIR at a temp store; disk checks must follow it.
+const DATA_ROOT = path.resolve(process.env.SAFEDOC_DATA_DIR || 'data');
+const managedPath = p => path.resolve(DATA_ROOT, p.replace(/^data[\\/]/, ''));
 const results = [];
 function check(name, cond, extra = '') {
   results.push(`${cond ? 'PASS' : 'FAIL'} - ${name}${extra ? ' :: ' + extra : ''}`);
@@ -65,7 +68,7 @@ check('upload success (honest pipeline)', res.ok && body.status === 'success' &&
 const fieldNames = (body.document?.fields || []).map(f => f.field_name);
 check('raw_text extracted via pdf-parse', (body.document?.raw_text || '').includes('Rahul Sharma'), (body.document?.raw_text || '').slice(0, 60).replace(/\n/g, ' '));
 check('roll_number + parent fields extracted', fieldNames.includes('roll_number') && fieldNames.includes('father_name'), fieldNames.join(','));
-check('data_url present for immediate preview', Boolean(body.document?.data_url?.startsWith('data:application/pdf')));
+check('managed preview URL present for immediate preview', body.document?.file_url === `/api/documents/${docId}/file`, body.document?.file_url);
 check('chunks built server-side (500/50)', (body.document?.chunks || []).length > 0, `${(body.document?.chunks || []).length} chunks`);
 check('category detected', body.document?.category === 'Marksheet / Degree', body.document?.category);
 
@@ -95,8 +98,8 @@ const fileBytes = Buffer.from(await fileRes.arrayBuffer());
 check('file endpoint streams stored original bytes', fileRes.ok && fileBytes.equals(pdf), `${fileBytes.length} bytes`);
 
 // 6. Managed store layout on disk
-check('original persisted under data/documents', fs.existsSync(path.resolve(newDoc.file_path)), newDoc.file_path);
-check('understood artifact written', fs.readdirSync(path.resolve('data', 'understood')).length > 0);
+check('original persisted under data/documents', fs.existsSync(managedPath(newDoc.file_path)), newDoc.file_path);
+check('understood artifact written', fs.readdirSync(path.join(DATA_ROOT, 'understood')).length > 0);
 
 // 7. Grounded query via Ollama (offline)
 const t0 = Date.now();
@@ -114,9 +117,10 @@ res = await fetch(`${BASE}/api/documents/${docId}/reprocess`, { method: 'POST' }
 body = await res.json();
 check('reprocess from managed original succeeds', res.ok && body.status === 'success' && (body.document?.fields || []).length > 0, `fields=${(body.document?.fields || []).length}`);
 
-// 9. Diagnostics are real
+// 9. Diagnostics are real. The synthetic document above is fully indexed (the legacy
+// route waits for the job) before these counts are read, so text_chunks_count must be > 0.
 const diag = await (await fetch(`${BASE}/api/diagnostics`)).json();
-check('diagnostics counts real + offline', diag.sqlite_records_count === baseline + 1 && diag.vector_chunks_count > 0 && diag.storage_bytes_used > 0 && diag.network_egress_status === 'zero_egress_local', JSON.stringify(diag));
+check('diagnostics counts real + BM25 index', diag.sqlite_records_count === baseline + 1 && diag.text_chunks_count > 0 && diag.retrieval_engine === 'bm25_lexical' && diag.storage_bytes_used > 0, JSON.stringify(diag));
 
 // 10. Delete + artifact purge
 res = await fetch(`${BASE}/api/documents/${docId}`, { method: 'DELETE' });
@@ -124,7 +128,7 @@ body = await res.json();
 check('delete success', res.ok && body.success === true);
 const list2 = await (await fetch(`${BASE}/api/documents`)).json();
 check('own doc deleted, baseline inventory kept', list2.length === baseline && !list2.some(d => d.id === docId), `${list2.length} docs (baseline ${baseline})`);
-check('managed artifacts purged', !fs.existsSync(path.resolve(newDoc.file_path)));
+check('managed artifacts purged', !fs.existsSync(managedPath(newDoc.file_path)));
 
 console.log(results.join('\n'));
 if (results.some(r => r.startsWith('FAIL'))) {

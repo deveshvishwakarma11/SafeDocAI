@@ -8,11 +8,8 @@ import {
   Sparkles,
   FileText,
   CheckCircle2,
-  Clock,
   Eye,
-  MoreVertical,
-  Plus,
-  RefreshCw
+  Plus
 } from 'lucide-react';
 import { StoredDocument } from '../types';
 import { MascotRobot } from './MascotArt';
@@ -184,7 +181,7 @@ export const DashboardView: React.FC<Props> = ({
               Extract Metadata
             </h4>
             <p className="text-xs text-[#2A1E39]/60 mt-0.5">
-              Verified key-value facts
+              Extracted key-value facts
             </p>
           </div>
         </div>
@@ -221,7 +218,7 @@ export const DashboardView: React.FC<Props> = ({
                 No Documents Indexed Yet
               </h4>
               <p className="text-xs text-[#2A1E39]/60 max-w-sm mt-1 mb-5">
-                Upload your marksheet, bills, receipts, or identity cards. SafeDocAI will parse and extract verified evidence locally.
+                Upload your marksheet, bills, receipts, or identity cards. SafeDocAI will parse and extract key fields with their source lines, locally.
               </p>
               <div className="flex items-center gap-3">
                 <button
@@ -285,12 +282,12 @@ export const DashboardView: React.FC<Props> = ({
             Your Document Assistant
           </h4>
           <p className="text-xs text-[#2A1E39]/70 mt-1 leading-relaxed">
-            Find, understand, and extract key values from your personal documents with 100% privacy and zero hallucination.
+            Find, understand, and extract key values from your personal documents with source-linked answers.
           </p>
 
           <div className="w-full mt-4 pt-4 border-t border-[#D9CCFF]/40 text-left space-y-2 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-[#2A1E39]/70">Verified Facts:</span>
+              <span className="text-[#2A1E39]/70">Extracted Facts:</span>
               <span className="font-bold text-[#7541DA]">
                 {documents.reduce((acc, d) => acc + (d.fields?.length || 0), 0)} fields
               </span>

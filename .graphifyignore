@@ -1,0 +1,10 @@
+# Graphify scope for SafeDocAI.
+# Only approved source and documentation directories are indexed.
+# data/, personal documents, SQLite files, eval fixtures, node_modules, dist,
+# backups and runtime output are excluded even if .gitignore changes.
+/*
+!/server/
+!/src/
+!/tests/
+!/scripts/
+!/docs/
